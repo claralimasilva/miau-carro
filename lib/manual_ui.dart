@@ -5,7 +5,7 @@ import 'package:uuid/uuid.dart';
 import 'care.dart';
 import 'care_ui.dart';
 import 'expenses.dart';
-import 'expenses_ui.dart' show money, displayDay;
+import 'expenses_ui.dart' show money;
 import 'garage.dart';
 import 'records.dart';
 import 'records_ui.dart';
@@ -237,7 +237,7 @@ class _ManualSearchPageState extends State<ManualSearchPage> {
     try { final value=await ManualPdf.supported(); if(mounted) setState(()=>supported=value); }
     catch (_) { if(mounted) setState(()=>supported=false); }
   }
-  @override void dispose() { generation++; if(busy) unawaited(ManualPdf.cancel()); query.dispose(); super.dispose(); }
+  @override void dispose() { generation++; if(busy) { unawaited(ManualPdf.cancel()); } query.dispose(); super.dispose(); }
   Future<void> openOriginal() async {
     try { await RecordFilesBridge.open(widget.manual.attachments.single); }
     catch (_) { if(mounted) setState(()=>error='Não foi possível abrir o PDF original.'); }
@@ -305,7 +305,7 @@ class _ManualSearchPageState extends State<ManualSearchPage> {
           if(!busy && total>0 && next<total) OutlinedButton(onPressed:()=>scan(restart:false),child:const Text('Pesquisar próximas páginas')),
           if(!busy && error==null && total>0 && next==total && hits.isEmpty)
             Text(textPages==0?'Não encontramos texto pesquisável. O PDF pode ser digitalizado; abra o original.':'Nenhuma ocorrência no texto examinado. Tente outro termo.'),
-          const Text('Trechos de texto do PDF, não respostas geradas. Confira a página original e a versão do veículo.'),
+          const Text('Trechos de texto do PDF, não respostas geradas. A busca usa o termo informado; confira a página original e a versão do veículo.'),
           for(final hit in hits) Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
             Text('Página ${hit['page']}',style:Theme.of(context).textTheme.titleMedium),
             const SizedBox(height:4),

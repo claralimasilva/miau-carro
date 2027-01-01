@@ -1,0 +1,16 @@
+# Batch 6 — manual inteligente e manutenção avançada
+
+## Escopo implementado
+- Início > Manual e ferramentas, por veículo. Importação SAF de PDF selecionado explicitamente, até 10 MiB (mesmo limite de anexo existente); título e identificação da edição editáveis. Dados locais, sem IA remota, sem download automático e sem atribuir especificações a um modelo por aproximação. O PDF permanece disponível no visualizador externo; a cópia original fora do app não é alterada.
+- Busca de texto local Android 15+ via PdfRenderer.Page.getTextContents (API 35), em serviço Android não exportado, isolatedProcess, recebendo apenas fd somente leitura. Lotes de 16 páginas, até 64 por ação, progresso, cancelamento, timeout de 20s por lote, continuação explícita, texto limitado por página e um trecho por página encontrada. PDF digitalizado/protegido pode não retornar texto; não há OCR. Versões anteriores do Android podem abrir o PDF em visualizador externo; não prometemos busca interna nesses aparelhos. Referência: https://developer.android.com/reference/android/graphics/pdf/PdfRenderer.Page#getTextContents()
+- Anotações privadas com manual, página do PDF, texto e unidade conferidos pelo usuário. Guardar trecho pesquisado como anotação editável; criação de lembrete abre o formulário existente, sem preencher periodicidade automaticamente.
+- Custos registrados: total histórico, ano selecionável e categorias, combustível por km apenas em ciclos válidos; não estima depreciação nem soma os valores de reparo registrados no diário novamente.
+- Checklist de emergência: usa fluxo editável de viagem, adaptado a carro/moto, sem substituir orientação profissional ou manual. Lembretes, diário mecânico, compartilhamento e notificações acionáveis existentes foram mantidos.
+
+## Compatibilidade e privacidade
+Não há migração SQL nem mudança da versão numérica do snapshot: manuais e notas são documentos privados de subtipos manual/manual-note, sempre sem vencimento, exclusivos de veículo. O validador novo exige PDF único para manual e nota não vazia para anotação. A rotina de anexos, backup MCB1 e limite de capacidade existentes incluem os PDFs; nenhum anexo ou documento é publicado na garagem compartilhada. Backups com novos subtipos exigem app Batch 6 ou superior para restaurar; não fazer downgrade depois de criar manuais. Não há alteração de assinatura, OAuth, políticas Supabase ou release-feed. Limite de 6 MiB da nuvem e 24 MiB local continua válido e visível.
+
+## QA
+- Seis testes de regressão: persistência e serialização, backup, isolamento e preservação em compartilhamento, validação de tipo/alerta, checklist e exclusão em cascata, widget por veículo.
+- CI precisa validar análise, testes e Java/Android. Teste físico Android 15+: importar PDF texto real (incluindo acentos, páginas >64, cancelamento, PDF grande, vazio, protegido/digitalizado), buscar termos, abrir original, salvar nota e planejar revisão, restaurar backup com PDF e conferir arquivo. Android anterior: visualizador externo. Testar tema escuro, fonte ampliada, 320dp e dois veículos. Confirmar que o serviço não exportado não recebe arquivos por caminhos arbitrários e que falhas de leitura não apagam dados. 
+- Teste físico Batch 5 (backup/restauração/sync e Google) continua separado e pendente de confirmação da usuária. 
