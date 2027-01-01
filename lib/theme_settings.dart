@@ -52,7 +52,7 @@ class ThemeSettings extends StatelessWidget {
         Text('Aparência', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
         DropdownButtonFormField<ThemeMode>(
-          key: ValueKey(controller.mode),
+          key: ValueKey('${controller.mode.name}-${controller.failed}-${controller.busy}'),
           initialValue: controller.mode, isExpanded: true,
           decoration: const InputDecoration(labelText: 'Tema do aplicativo', border: OutlineInputBorder()),
           items: const [

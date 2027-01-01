@@ -146,7 +146,10 @@ final class BackupFiles {
             }
             for (Map.Entry<String,byte[]> item : files.entrySet()) {
                 File f = file(c, item.getKey());
-                if (f.exists()) continue;
+                if (f.exists()) {
+                    if (!f.setLastModified(System.currentTimeMillis())) throw new IOException("File timestamp");
+                    continue;
+                }
                 File temp = File.createTempFile("restore-", ".tmp", f.getParentFile());
                 try {
                     try (FileOutputStream out = new FileOutputStream(temp)) {

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -117,6 +116,14 @@ class CarroCloud {
     final token = await _access();
     return _send(method, '/rest/v1/$path', query: query, body: body, token: token, prefer: prefer);
   }
+  String _baselineKey(String id) {
+    final user = userId;
+    if (user == null) throw const CloudFailure('Entre na Conta Miau.');
+    return 'miau_carro_shared_baseline_${user}_$id';
+  }
+  Future<int?> baseline(String id) async => int.tryParse(await storage.read(key: _baselineKey(id)) ?? '');
+  Future<void> markBaseline(String id, int revision) => storage.write(key: _baselineKey(id), value: revision.toString());
+
   Future<List<Map<String,dynamic>>> backups() async {
     final data = await _rest('GET','miau_carro_backups', query: {
       'select':'id,created_at', 'order':'created_at.desc', 'limit':'3',
@@ -136,7 +143,8 @@ class CarroCloud {
     return bytes;
   }
   Future<void> deleteBackup(String id) async {
-    await _rest('DELETE','miau_carro_backups',query:{'id':'eq.$id'},prefer:'return=representation');
+    final result = await _rest('DELETE','miau_carro_backups',query:{'id':'eq.$id'},prefer:'return=representation');
+    if (result is! List || result.length != 1) throw const CloudFailure('Backup não encontrado ou não excluído.');
   }
   Future<List<Map<String,dynamic>>> garages() async {
     final data = await _rest('GET','miau_carro_shared',query:{

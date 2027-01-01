@@ -43,10 +43,10 @@ create table public.miau_carro_shared (
   payload jsonb not null check(octet_length(payload::text)<=2097152),
   check(owner_id<>member_id),
   unique(owner_id,vehicle_id),
-  check(payload->>'schema'='4' and payload->>'activeId'=vehicle_id and
+  check((payload->>'schema'='4' and payload->>'activeId'=vehicle_id and
     jsonb_typeof(payload->'vehicles')='array' and jsonb_array_length(payload->'vehicles')=1 and
     payload->'vehicles'->0->>'id'=vehicle_id and jsonb_typeof(payload->'records')='array' and
-    not jsonb_path_exists(payload,'$.records[*] ? (@.kind == "document" || @.vehicleId == null || @.attachments.size() > 0)'))
+    not jsonb_path_exists(payload,'$.records[*] ? (@.kind == "document" || @.vehicleId == null || @.attachments.size() > 0)')) is true)
 );
 create index miau_carro_shared_member on public.miau_carro_shared(member_id);
 alter table public.miau_carro_shared enable row level security;

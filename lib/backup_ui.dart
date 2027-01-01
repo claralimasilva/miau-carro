@@ -1,4 +1,3 @@
-import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
@@ -149,6 +148,7 @@ class _CloudPageState extends State<CloudPage> {
   Future<void> refresh() async {
     if (cloud.userId == null) return;
     final b = await cloud.backups(), s = await cloud.garages();
+    for (final row in s) { validateShared(row['payload'], row['vehicle_id'] as String); }
     if (mounted) setState(() { backups = b; shared = s; });
   }
   Future<void> login() => run(() async {
@@ -168,6 +168,7 @@ class _CloudPageState extends State<CloudPage> {
     if (mounted) setState(() => message = 'Backup criptografado enviado.');
   });
   Future<void> download(String id) => run(() async {
+    if (widget.garage.snapshot == null || widget.garage.busy || widget.garage.loadFailed) throw const CloudFailure('Garagem indisponível.');
     final local = widget.garage.snapshot!.encode();
     final bytes = await cloud.downloadBackup(id);
     if (!mounted) return;
@@ -199,12 +200,15 @@ class _CloudPageState extends State<CloudPage> {
         recipient == cloud.userId) throw const CloudFailure('Informe o ID de outra Conta Miau.');
     final ok = await confirm('Compartilhar ${vehicle.name}?','A outra conta poderá ler e publicar alterações de cuidados, despesas e registros mecânicos sem anexos. CNH, documentos e arquivos ficam privados. Dados compartilhados não têm criptografia ponta a ponta.','Compartilhar');
     if (!mounted || !ok) return;
-    await cloud.createShared(const Uuid().v4(), recipient, sharedSubset(snapshot, vehicle.id));
+    final sharingId = const Uuid().v4();
+    await cloud.createShared(sharingId, recipient, sharedSubset(snapshot, vehicle.id));
+    await cloud.markBaseline(sharingId, 0);
     member.clear();
     await refresh();
     if (mounted) setState(() => message = 'Garagem compartilhada com a conta indicada.');
   });
   Future<void> pull(Map<String,dynamic> row) => run(() async {
+    if (widget.garage.snapshot == null || widget.garage.busy || widget.garage.loadFailed) throw const CloudFailure('Garagem indisponível.');
     final local = widget.garage.snapshot!;
     final remote = validateShared(row['payload'], row['vehicle_id'] as String);
     final merged = mergeShared(local, remote);
@@ -213,18 +217,25 @@ class _CloudPageState extends State<CloudPage> {
       'Receber versão');
     if (!mounted || !ok) return;
     await widget.garage.restoreSnapshot(merged, local.encode());
+    await cloud.markBaseline(row['id'] as String, row['revision'] as int);
     if (mounted) setState(() => message = 'Versão recebida neste aparelho.');
   });
   Future<void> push(Map<String,dynamic> row) => run(() async {
+    if (widget.garage.snapshot == null || widget.garage.busy || widget.garage.loadFailed) throw const CloudFailure('Garagem indisponível.');
     final local = widget.garage.snapshot!;
     final id = row['vehicle_id'] as String;
     if (!local.vehicles.any((v)=>v.id==id)) throw const CloudFailure('Receba a garagem antes de publicar.');
     final remote = validateShared(row['payload'], id);
+    if (await cloud.baseline(row['id'] as String) != row['revision']) {
+      throw const CloudFailure('Receba a versão compartilhada atual antes de publicar alterações. Exporte um backup se precisar preservar seus dados locais.');
+    }
+    if (!mounted) return;
     final ok = await confirm('Publicar versão deste aparelho?',
       'A versão compartilhada ${row['revision']} de ${remote.active!.name} será substituída. Revise as alterações da outra pessoa antes. Se a versão mudar durante o envio, a operação será recusada.',
       'Publicar alterações');
     if (!mounted || !ok) return;
     await cloud.publish(row['id'] as String, row['revision'] as int, sharedSubset(local,id));
+    await cloud.markBaseline(row['id'] as String, (row['revision'] as int) + 1);
     await refresh();
     if (mounted) setState(() => message = 'Alterações publicadas.');
   });
@@ -246,7 +257,7 @@ class _CloudPageState extends State<CloudPage> {
             decoration: const InputDecoration(labelText: 'Senha', border: OutlineInputBorder())),
           const SizedBox(height: 12),
           FilledButton(onPressed: busy ? null : login, child: const Text('Entrar')),
-          TextButton(onPressed: busy ? null : () => run(() async { await cloud.signOut(); setState(() { backups=[]; shared=[]; }); }),
+          TextButton(onPressed: busy ? null : () => run(() async { await cloud.signOut(); if (mounted) setState(() { backups=[]; shared=[]; }); }),
             child: const Text('Limpar sessão deste aparelho')),
         ] else ...[
           Text(cloud.email ?? 'Conta conectada', style: Theme.of(context).textTheme.titleLarge),
