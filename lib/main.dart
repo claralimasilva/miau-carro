@@ -382,7 +382,7 @@ class _VehicleFormState extends State<VehicleForm> {
       validator: validator ?? (s) => required && (s ?? '').trim().isEmpty ? 'Preencha este campo' : null));
   @override Widget build(BuildContext context) => PopScope(canPop: !saving, child: Scaffold(
     appBar: AppBar(title: Text(widget.vehicle == null ? 'Cadastrar veículo' : 'Editar veículo')),
-    body: SafeArea(child: Form(key: form, child: ListView(padding: const EdgeInsets.all(16), children: [
+    body: SafeArea(child: Form(key: form, child: SingleChildScrollView(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       DropdownButtonFormField<String>(initialValue: kind, isExpanded: true, decoration: const InputDecoration(labelText: 'Tipo de veículo', border: OutlineInputBorder()), items: const [DropdownMenuItem(value: 'car', child: Text('Carro')), DropdownMenuItem(value: 'motorcycle', child: Text('Moto'))], onChanged: saving ? null : (v) { if (v != null) setState(() => kind = v); }),
       const SizedBox(height: 12), field(make, 'Marca', required: true), field(model, 'Modelo', required: true),
       field(year, 'Ano (opcional)', numeric: true, limit: 4, validator: (s) { if (s == null || s.isEmpty) return null; final y = int.tryParse(s); return y == null || y < 1886 || y > DateTime.now().year + 1 ? 'Ano inválido' : null; }),
@@ -395,7 +395,7 @@ class _VehicleFormState extends State<VehicleForm> {
       ],
       if (error != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
       FilledButton(onPressed: saving ? null : save, child: Text(saving ? 'Salvando…' : 'Salvar veículo')),
-    ])))));
+    ]))))));
 }
 
 class MileageForm extends StatefulWidget {
