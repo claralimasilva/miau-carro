@@ -12,6 +12,8 @@ android {
     }
     defaultConfig {
         applicationId = "br.com.miau.carro"
+        manifestPlaceholders["carroLabel"] = "Miau Carro"
+        manifestPlaceholders["carroOAuthHost"] = "miau-conta.vercel.app"
         minSdk = maxOf(flutter.minSdkVersion, 26)
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
@@ -29,6 +31,12 @@ android {
         }
     }
     buildTypes {
+        debug {
+            applicationIdSuffix = ".qa"
+            versionNameSuffix = "-qa"
+            manifestPlaceholders["carroLabel"] = "Miau Carro QA"
+            manifestPlaceholders["carroOAuthHost"] = "carro-qa.invalid"
+        }
         release {
             signingConfig = signingConfigs.getByName("permanent")
         }

@@ -34,6 +34,14 @@ jobs:
       - name: Android compilation smoke
         if: github.event_name == 'pull_request'
         run: flutter build apk --debug --no-pub
+      - name: Upload isolated QA APK (PR only)
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: miau-carro-qa
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
   release:
     needs: quality
     if: github.repository == 'claralimasilva/miau-carro' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
