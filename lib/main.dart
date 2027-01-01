@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import 'garage.dart';
 import 'theme_settings.dart';
 import 'backup_ui.dart';
+import 'cloud_automation.dart';
 import 'care_ui.dart';
 import 'expenses_ui.dart';
 import 'expenses.dart';
@@ -31,11 +32,15 @@ class MiauCarro extends StatefulWidget {
 class _MiauCarroState extends State<MiauCarro> {
   late final GarageController garage;
   late final CarroTheme appearance;
+  late final CloudAutomation automation;
   @override
   void initState() { super.initState(); garage = GarageController(widget.storage); garage.load();
-    appearance = CarroTheme(widget.themeStore ?? NativeThemeStore()); appearance.load(); }
+    appearance = CarroTheme(widget.themeStore ?? NativeThemeStore()); appearance.load();
+    automation = CloudAutomation(garage);
+    if (widget.storage is SqliteGarageStorage) automation.start();
+  }
   @override
-  void dispose() { appearance.dispose(); garage.dispose(); super.dispose(); }
+  void dispose() { automation.dispose(); appearance.dispose(); garage.dispose(); super.dispose(); }
   @override
   Widget build(BuildContext context) => ListenableBuilder(listenable: appearance, builder: (context, _) => MaterialApp(
     title: 'Miau Carro', debugShowCheckedModeBanner: false,
@@ -43,12 +48,13 @@ class _MiauCarroState extends State<MiauCarro> {
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     theme: miauTheme(Brightness.light), darkTheme: miauTheme(Brightness.dark), themeMode: appearance.mode,
     navigatorObservers: [_routeObserver],
-    home: UpdateNotice(child: GarageScreen(garage: garage, appearance: appearance)),
+    home: UpdateNotice(child: GarageScreen(garage: garage, appearance: appearance, automation: automation)),
   ));
 }
 
 class GarageScreen extends StatefulWidget {
-  const GarageScreen({super.key, required this.garage, required this.appearance});
+  const GarageScreen({super.key, required this.garage, required this.appearance, required this.automation});
+  final CloudAutomation automation;
   final CarroTheme appearance;
   final GarageController garage;
   @override
@@ -249,8 +255,8 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
           ]) : ExpensePanel(key: ValueKey('expense-${active.id}'), garage: g, vehicle: active)) : ListView(key: const PageStorageKey('ajustes'), padding: const EdgeInsets.all(16), children: [
             ThemeSettings(controller: widget.appearance),
             const ReminderSettings(), const UpdateSettings(),
-            BackupSettings(garage: g),
-            const ListTile(title: Text('Armazenamento local'), subtitle: Text('A garagem funciona sem conta. Nenhum dado é enviado sem uma ação explícita.')),
+            BackupSettings(garage: g, automation: widget.automation),
+            const ListTile(title: Text('Armazenamento local'), subtitle: Text('A garagem funciona sem conta. Backups e sincronização exigem autorização explícita nos ajustes.')),
             const ListTile(title: Text('Sobre'), subtitle: Text('Miau Carro · Cuidados preventivos\nDesenvolvido por: Clara Cavalcante')),
           ])),
       ])), bottomNavigationBar: NavigationBar(labelBehavior: MediaQuery.sizeOf(context).width < 400 || MediaQuery.textScalerOf(context).scale(14) > 18 ? NavigationDestinationLabelBehavior.onlyShowSelected : NavigationDestinationLabelBehavior.alwaysShow, selectedIndex: tab, onDestinationSelected: (i) => setState(() => tab = i), destinations: const [

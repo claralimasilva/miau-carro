@@ -41,7 +41,7 @@ class SyncConflict implements Exception {
   const SyncConflict(this.ids);
   final List<String> ids;
 }
-GarageSnapshot reconcileShared(GarageSnapshot local, GarageSnapshot remote, SharedVersion base) {
+GarageSnapshot reconcileShared(GarageSnapshot local, GarageSnapshot remote, SharedVersion base, {bool? preferLocal}) {
   final l=_entities(local), r=_entities(remote);
   final keys={...base.hashes.keys,...l.keys,...r.keys}.toList()..sort();
   final selected=<String,Map<String,dynamic>>{};
@@ -54,6 +54,8 @@ GarageSnapshot reconcileShared(GarageSnapshot local, GarageSnapshot remote, Shar
       choice=left;
     } else if (lh==before) {
       choice=right;
+    } else if (preferLocal != null) {
+      choice=preferLocal?left:right;
     } else {
       conflicts.add(key);
       continue;
@@ -108,6 +110,10 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
       automaticBackup=false; automaticShares={}; shareStatus={}; _loadedUser=null; return;
     }
     if (_loadedUser==user) return;
+    final owner=await cloud.storage.read(key:'miau_carro_auto_owner');
+    if (owner!=user) {
+      automaticBackup=false; automaticShares={}; shareStatus={}; _loadedUser=user; return;
+    }
     automaticBackup=await cloud.storage.read(key:_key('auto_backup'))!=null;
     final list=await cloud.storage.read(key:_key('auto_shares'));
     automaticShares=list==null?{}:(jsonDecode(list) as List).cast<String>().toSet();
@@ -164,7 +170,18 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     await _readConfig();
     status='Conta Miau conectada.';
   }
+  Future<void> _authorizeAutomation() async {
+    final owner=await cloud.storage.read(key:'miau_carro_auto_owner');
+    if (owner!=cloud.userId) {
+      await cloud.storage.delete(key:_key('auto_backup'));
+      await cloud.storage.delete(key:_key('auto_shares'));
+      await cloud.storage.delete(key:_key('last_backup'));
+      await cloud.storage.write(key:'miau_carro_auto_owner',value:cloud.userId!);
+      automaticBackup=false; automaticShares={};
+    }
+  }
   Future<void> setBackup(String? password) async {
+    if (password!=null) await _authorizeAutomation();
     final key=_key('auto_backup');
     if (password==null) {
       await cloud.storage.delete(key:key);
@@ -178,6 +195,7 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     _emit();
   }
   Future<void> setSharing(String id,bool enable) async {
+    if (enable) await _authorizeAutomation();
     final next={...automaticShares};
     if (enable) {
       if (await readVersion(id)==null) throw const CloudFailure('Receba ou publique a versão inicial primeiro.');
@@ -191,6 +209,7 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
   /// Whole-garage restore or logout suspends automatic transfer before
   /// committing restored data, including after process restart.
   Future<void> pauseAll() async {
+    await cloud.storage.delete(key:'miau_carro_auto_owner');
     if (cloud.userId!=null) {
       await cloud.storage.delete(key:_key('auto_backup'));
       await cloud.storage.delete(key:_key('auto_shares'));
@@ -220,7 +239,7 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     status='Backup automático enviado.';
   }
 
-  Future<void> _sync(Map<String,dynamic> row) async {
+  Future<void> _sync(Map<String,dynamic> row, {bool? preferLocal}) async {
     final id=row['id'] as String, vehicle=row['vehicle_id'] as String;
     final local=garage.snapshot;
     if (local==null || garage.busy || garage.loadFailed) return;
@@ -237,7 +256,7 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     final here=sharedSubset(local,vehicle);
     final revision=row['revision'] as int;
     if (revision<baseline.revision) throw const CloudFailure('Versão remota regressiva.');
-    final combined=reconcileShared(here,remote,baseline);
+    final combined=reconcileShared(here,remote,baseline,preferLocal:preferLocal);
     // Validate the entire local merge (including private collisions) before
     // any remote writes. CAS prevents overwriting a newer remote revision.
     final merged=mergeShared(local,combined);
@@ -254,6 +273,12 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     }
     await remember(id,next,combined);
     shareStatus[id]='Sincronizado';
+  }
+  Future<void> resolveConflict(String id,bool preferLocal) async {
+    final rows=await cloud.garages();
+    final matching=rows.where((r)=>r['id']==id);
+    if (matching.isEmpty) throw const CloudFailure('Compartilhamento indisponível.');
+    await _sync(matching.first,preferLocal:preferLocal);
   }
   Future<void> tick() async {
     if (!_foreground || busy || _disposed || !CarroCloud.enabled) return;
