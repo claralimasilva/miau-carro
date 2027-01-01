@@ -75,7 +75,7 @@ void main() {
     expect(s.welcomed, true);
     expect(s.careTasks, isEmpty);
     expect(s.careHistory, isEmpty);
-    expect(jsonDecode(s.encode())['schema'], 3);
+    expect(jsonDecode(s.encode())['schema'], 4);
     expect(() => GarageSnapshot.decode('{"schema":2}'), throwsFormatException);
   });
 

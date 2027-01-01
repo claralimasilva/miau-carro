@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'care.dart';
 import 'expenses.dart';
+import 'records.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
@@ -40,8 +41,8 @@ class Vehicle {
 class GarageSnapshot {
   GarageSnapshot({List<Vehicle> vehicles = const [], this.activeId,
     this.welcomed = false, List<CareTask> careTasks = const [],
-    List<CareRecord> careHistory = const [], List<ExpenseEntry> expenses = const []}) : vehicles = List.unmodifiable(vehicles),
-    careTasks = List.unmodifiable(careTasks), careHistory = List.unmodifiable(careHistory), expenses = List.unmodifiable(expenses) {
+    List<CareRecord> careHistory = const [], List<ExpenseEntry> expenses = const [], List<VehicleRecord> records = const []}) : vehicles = List.unmodifiable(vehicles),
+    careTasks = List.unmodifiable(careTasks), careHistory = List.unmodifiable(careHistory), expenses = List.unmodifiable(expenses), records = List.unmodifiable(records) {
     final ids = this.vehicles.map((v) => v.id).toSet();
     if (ids.length != this.vehicles.length ||
         (ids.isEmpty ? activeId != null : !ids.contains(activeId))) {
@@ -58,30 +59,39 @@ class GarageSnapshot {
         this.expenses.any((e) => !ids.contains(e.vehicleId))) {
       throw const FormatException('Gastos inconsistentes');
     }
+    final attachmentIds = this.records.expand((r) => r.attachments).map((a) => a.id).toList();
+    if (this.records.map((r) => r.id).toSet().length != this.records.length ||
+        this.records.any((r) => r.vehicleId != null && !ids.contains(r.vehicleId)) ||
+        attachmentIds.toSet().length != attachmentIds.length) {
+      throw const FormatException('Registros inconsistentes');
+    }
   }
   final List<Vehicle> vehicles;
   final List<CareTask> careTasks;
   final List<CareRecord> careHistory;
   final List<ExpenseEntry> expenses;
+  final List<VehicleRecord> records;
   final String? activeId;
   final bool welcomed;
   Vehicle? get active => activeId == null ? null : vehicles.firstWhere((v) => v.id == activeId);
-  String encode() => jsonEncode({'schema': 3, 'welcomed': welcomed,
+  String encode() => jsonEncode({'schema': 4, 'welcomed': welcomed,
     'activeId': activeId, 'vehicles': vehicles.map((v) => v.toJson()).toList(),
     'careTasks': careTasks.map((t) => t.toJson()).toList(),
     'careHistory': careHistory.map((r) => r.toJson()).toList(),
-    'expenses': expenses.map((e) => e.toJson()).toList()});
+    'expenses': expenses.map((e) => e.toJson()).toList(),
+    'records': records.map((r) => r.toJson()).toList()});
   factory GarageSnapshot.decode(String raw) {
     final j = jsonDecode(raw) as Map<String, dynamic>;
-    if (j['schema'] != 1 && j['schema'] != 2 && j['schema'] != 3) {
+    if (j['schema'] != 1 && j['schema'] != 2 && j['schema'] != 3 && j['schema'] != 4) {
       throw const FormatException('Versão não suportada');
     }
     if (j['schema'] != 1 && (j['careTasks'] is! List || j['careHistory'] is! List)) {
       throw const FormatException('Cuidados incompletos');
     }
-    if (j['schema'] == 3 && j['expenses'] is! List) {
+    if ((j['schema'] == 3 || j['schema'] == 4) && j['expenses'] is! List) {
       throw const FormatException('Gastos incompletos');
     }
+    if (j['schema'] == 4 && j['records'] is! List) throw const FormatException('Registros incompletos');
     return GarageSnapshot(welcomed: j['welcomed'] as bool,
       activeId: j['activeId'] as String?, vehicles: (j['vehicles'] as List)
         .map((v) => Vehicle.fromJson(v as Map<String, dynamic>)).toList(),
@@ -89,8 +99,9 @@ class GarageSnapshot {
         .map((t) => CareTask.fromJson(t as Map<String, dynamic>)).toList(),
       careHistory: j['schema'] == 1 ? const [] : (j['careHistory'] as List)
         .map((r) => CareRecord.fromJson(r as Map<String, dynamic>)).toList(),
-      expenses: j['schema'] == 3 ? (j['expenses'] as List)
-        .map((e) => ExpenseEntry.fromJson(e as Map<String, dynamic>)).toList() : const []);
+      expenses: (j['schema'] == 3 || j['schema'] == 4) ? (j['expenses'] as List)
+        .map((e) => ExpenseEntry.fromJson(e as Map<String, dynamic>)).toList() : const [],
+      records: j['schema'] == 4 ? (j['records'] as List).map((r) => VehicleRecord.fromJson(r as Map<String, dynamic>)).toList() : const []);
   }
 }
 
@@ -163,16 +174,16 @@ class GarageController extends ChangeNotifier {
     } finally { busy = false; _emit(); }
   }
   Future<void> welcome() => _change((s) => GarageSnapshot(vehicles: s.vehicles,
-    activeId: s.activeId, welcomed: true, careTasks: s.careTasks, careHistory: s.careHistory, expenses: s.expenses));
+    activeId: s.activeId, welcomed: true, careTasks: s.careTasks, careHistory: s.careHistory, expenses: s.expenses, records: s.records));
   Future<void> save(Vehicle v, {required bool editing}) => _change((s) {
     final index = s.vehicles.indexWhere((item) => item.id == v.id);
     if (editing != (index >= 0)) throw StateError('Identidade inválida');
     final items = [...s.vehicles];
     if (editing) { items[index] = v; } else { items.add(v); }
-    return GarageSnapshot(vehicles: items, activeId: s.activeId ?? v.id, welcomed: true, careTasks: s.careTasks, careHistory: s.careHistory, expenses: s.expenses);
+    return GarageSnapshot(vehicles: items, activeId: s.activeId ?? v.id, welcomed: true, careTasks: s.careTasks, careHistory: s.careHistory, expenses: s.expenses, records: s.records);
   });
   Future<void> select(String id) => _change((s) => GarageSnapshot(
-    vehicles: s.vehicles, activeId: id, welcomed: s.welcomed, careTasks: s.careTasks, careHistory: s.careHistory, expenses: s.expenses));
+    vehicles: s.vehicles, activeId: id, welcomed: s.welcomed, careTasks: s.careTasks, careHistory: s.careHistory, expenses: s.expenses, records: s.records));
   Future<void> remove(String id) => _change((s) {
     if (!s.vehicles.any((v) => v.id == id)) throw StateError('Veículo ausente');
     final items = s.vehicles.where((v) => v.id != id).toList();
@@ -181,7 +192,8 @@ class GarageController extends ChangeNotifier {
       welcomed: s.welcomed,
       careTasks: s.careTasks.where((t) => t.vehicleId != id).toList(),
       careHistory: s.careHistory.where((r) => r.vehicleId != id).toList(),
-      expenses: s.expenses.where((e) => e.vehicleId != id).toList());
+      expenses: s.expenses.where((e) => e.vehicleId != id).toList(),
+      records: s.records.where((r) => r.vehicleId != id).toList());
   });
   Future<void> updateOdometer(String id, int km, {bool correction = false, DateTime? now}) => _change((s) {
     final v = s.vehicles.firstWhere((v) => v.id == id);
@@ -190,12 +202,12 @@ class GarageController extends ChangeNotifier {
     }
     final updated = v.withOdometer(km, now ?? DateTime.now());
     return GarageSnapshot(vehicles: s.vehicles.map((x) => x.id == id ? updated : x).toList(),
-      activeId: s.activeId, welcomed: s.welcomed, careTasks: s.careTasks, careHistory: s.careHistory, expenses: s.expenses);
+      activeId: s.activeId, welcomed: s.welcomed, careTasks: s.careTasks, careHistory: s.careHistory, expenses: s.expenses, records: s.records);
   });
 
   GarageSnapshot _withCare(GarageSnapshot s, List<CareTask> tasks, List<CareRecord> history) =>
       GarageSnapshot(vehicles: s.vehicles, activeId: s.activeId, welcomed: s.welcomed,
-        careTasks: tasks, careHistory: history, expenses: s.expenses);
+        careTasks: tasks, careHistory: history, expenses: s.expenses, records: s.records);
 
   Future<void> saveExpense(ExpenseEntry entry, {int? expectedRevision, bool updateKm = false, DateTime? now}) => _change((s) {
     final vehicle = s.vehicles.firstWhere((v) => v.id == entry.vehicleId);
@@ -223,7 +235,7 @@ class GarageController extends ChangeNotifier {
       vehicles[vehicles.indexOf(vehicle)] = vehicle.withOdometer(entry.odometer!, at);
     }
     return GarageSnapshot(vehicles: vehicles, activeId: s.activeId, welcomed: s.welcomed,
-      careTasks: s.careTasks, careHistory: s.careHistory, expenses: items);
+      careTasks: s.careTasks, careHistory: s.careHistory, expenses: items, records: s.records);
   });
 
   Future<void> removeExpense(String id, int expectedRevision) => _change((s) {
@@ -231,7 +243,34 @@ class GarageController extends ChangeNotifier {
     if (entry.revision != expectedRevision) throw StateError('Gasto alterado');
     return GarageSnapshot(vehicles: s.vehicles, activeId: s.activeId, welcomed: s.welcomed,
       careTasks: s.careTasks, careHistory: s.careHistory,
-      expenses: s.expenses.where((e) => e.id != id).toList());
+      expenses: s.expenses.where((e) => e.id != id).toList(), records: s.records);
+  });
+
+  GarageSnapshot _withRecords(GarageSnapshot s, List<VehicleRecord> records) =>
+      GarageSnapshot(vehicles: s.vehicles, activeId: s.activeId, welcomed: s.welcomed,
+        careTasks: s.careTasks, careHistory: s.careHistory, expenses: s.expenses, records: records);
+
+  Future<void> saveRecord(VehicleRecord record, {int? expectedRevision}) => _change((s) {
+    final index = s.records.indexWhere((r) => r.id == record.id);
+    final items = [...s.records];
+    if (expectedRevision == null) {
+      if (index >= 0 || record.revision != 0) throw StateError('Registro duplicado');
+      items.add(record);
+    } else {
+      if (index < 0 || items[index].revision != expectedRevision ||
+          record.revision != expectedRevision + 1 || items[index].kind != record.kind ||
+          items[index].vehicleId != record.vehicleId) {
+        throw StateError('Registro alterado');
+      }
+      items[index] = record;
+    }
+    return _withRecords(s, items);
+  });
+
+  Future<void> removeRecord(String id, int expectedRevision) => _change((s) {
+    final item = s.records.firstWhere((r) => r.id == id);
+    if (item.revision != expectedRevision) throw StateError('Registro alterado');
+    return _withRecords(s, s.records.where((r) => r.id != id).toList());
   });
 
   Future<void> saveCare(CareTask task, {int? expectedRevision}) => _change((s) {

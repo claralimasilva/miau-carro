@@ -57,7 +57,7 @@ void main() {
   });
   test('invalid records and unknown schema fail closed', () {
     expect(() => GarageSnapshot(vehicles: [v('a'), v('a')], activeId: 'a'), throwsFormatException);
-    expect(() => GarageSnapshot.decode('{"schema":4}'), throwsFormatException);
+    expect(() => GarageSnapshot.decode('{"schema":5}'), throwsFormatException);
     expect(() => v('a').withOdometer(-1, DateTime.now()), throwsFormatException);
   });
 }

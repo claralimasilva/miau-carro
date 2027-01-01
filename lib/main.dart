@@ -6,6 +6,7 @@ import 'garage.dart';
 import 'care_ui.dart';
 import 'expenses_ui.dart';
 import 'expenses.dart';
+import 'records_ui.dart';
 import 'care.dart';
 import 'reminders.dart';
 import 'app_update.dart';
@@ -84,6 +85,24 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
       final dest = await ReminderBridge.takeDestination();
       if (!mounted || dest == null || g.busy || g.snapshot == null || ModalRoute.of(context)?.isCurrent != true) return;
       final vehicleId = dest['vehicleId'];
+      final taskId = dest['taskId'];
+      if (taskId is String && taskId.startsWith('doc:')) {
+        final docs = g.snapshot!.records.where((r) => r.id == taskId.substring(4) && r.kind == 'document' && !r.renewed && r.revision == dest['revision'] && (r.vehicleId ?? '') == vehicleId);
+        if (docs.isEmpty) return;
+        final doc = docs.first;
+        Vehicle? owner;
+        for (final v in g.snapshot!.vehicles) {
+          if (v.id == doc.vehicleId) { owner = v; break; }
+        }
+        if (doc.vehicleId != null && owner == null) return;
+        opening = true;
+        try {
+          await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) =>
+            RecordForm(garage: g, kind: 'document', item: doc,
+              vehicle: owner, personal: doc.vehicleId == null)));
+        } finally { opening = false; }
+        return;
+      }
       if (!g.snapshot!.vehicles.any((v) => v.id == vehicleId)) return;
       if (dest['taskId'] != 'odometer' && !g.snapshot!.careTasks.any((t) => t.vehicleId == vehicleId && t.id == dest['taskId'] && t.revision == dest['revision'] && !t.archived && !t.isSnoozed(DateTime.now()))) return;
       if (g.snapshot!.activeId != vehicleId) await g.select(vehicleId as String);
@@ -123,6 +142,12 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
       if (mounted) setState(() => error = 'Não foi possível salvar. Os dados anteriores foram preservados. Tente novamente.');
     }
   }
+  Future<void> openRecords(String? vehicleId) async {
+    if (opening || g.busy || !mounted) return;
+    opening = true;
+    try { await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RecordsPage(garage: g, vehicleId: vehicleId))); }
+    finally { opening = false; }
+  }
   Future<void> edit([Vehicle? vehicle]) async {
     if (opening || g.busy) return;
     opening = true;
@@ -136,7 +161,7 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
     try {
       final yes = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
         title: const Text('Excluir veículo?'), scrollable: true,
-        content: Text('${v.name} será removido da garagem deste aparelho, incluindo lembretes, histórico de cuidados, abastecimentos e despesas.'),
+        content: Text('${v.name} será removido da garagem deste aparelho, incluindo lembretes, histórico de cuidados, abastecimentos, despesas e documentos vinculados. A CNH pessoal será mantida.'),
         actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Excluir veículo'))]));
       if (!mounted || yes != true) return;
@@ -178,7 +203,7 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
           if (active == null) ...[const Icon(Icons.directions_car_outlined, size: 64), const SizedBox(height: 16),
             Text('Sua garagem está vazia', style: Theme.of(context).textTheme.headlineSmall),
             const Text('Cadastre um veículo para começar.'), const SizedBox(height: 16),
-            FilledButton(onPressed: g.busy ? null : () => edit(), child: const Text('Cadastrar veículo'))]
+            FilledButton(onPressed: g.busy ? null : () => edit(), child: const Text('Cadastrar veículo')), const SizedBox(height: 8), OutlinedButton(onPressed: () => openRecords(null), child: const Text('Documentos pessoais'))]
           else ...[Text('Veículo ativo', style: Theme.of(context).textTheme.labelLarge), const SizedBox(height: 8),
             Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Icon(active.kind == 'car' ? Icons.directions_car_outlined : Icons.two_wheeler_outlined, size: 44),
@@ -193,7 +218,11 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
             Text('Gastos deste mês', style: Theme.of(context).textTheme.titleLarge),
             Text(money(ExpenseSummary(s.expenses, active.id, civilDay(DateTime.now()).substring(0, 7)).totalCents)),
             const SizedBox(height: 8),
-            OutlinedButton(onPressed: () => setState(() => tab = 3), child: const Text('Ver gastos'))],
+            OutlinedButton(onPressed: () => setState(() => tab = 3), child: const Text('Ver gastos')),
+            const SizedBox(height: 16),
+            Text('Documentos e diário', style: Theme.of(context).textTheme.titleLarge),
+            Text('${s.records.where((r) => (r.vehicleId == active.id || r.vehicleId == null) && r.needsAttention(DateTime.now())).length} documento(s) exigem atenção'),
+            OutlinedButton(onPressed: () => openRecords(active.id), child: const Text('Documentos e registros'))],
         ]) : tab == 1 ? ListView.builder(key: const PageStorageKey('garagem'), padding: const EdgeInsets.all(16), itemCount: s.vehicles.length + 1,
           itemBuilder: (context, index) {
             if (index == 0) return Padding(padding: const EdgeInsets.only(bottom: 16), child: FilledButton.icon(onPressed: g.busy ? null : () => edit(), icon: const Icon(Icons.add), label: const Text('Adicionar veículo')));

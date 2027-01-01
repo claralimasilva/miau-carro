@@ -28,7 +28,7 @@ import java.util.concurrent.Executors;
 /** SQLite is authoritative. One inexact alarm, reconciled after durable commits. */
 public final class CareAlarm extends BroadcastReceiver {
     static final ExecutorService IO = Executors.newSingleThreadExecutor();
-    static final String CHECKS = "care_checks", REVIEWS = "care_reviews", KM = "care_odometer";
+    static final String CHECKS = "care_checks", REVIEWS = "care_reviews", KM = "care_odometer", DOCS = "care_documents";
     static final String TAG = "care:";
     static final String ACTION = "br.com.miau.carro.RECONCILE";
     static final String EXTRA = "care_destination";
@@ -49,6 +49,7 @@ public final class CareAlarm extends BroadcastReceiver {
             m.createNotificationChannel(new NotificationChannel(CHECKS, "Verificações", NotificationManager.IMPORTANCE_DEFAULT));
             m.createNotificationChannel(new NotificationChannel(REVIEWS, "Revisões", NotificationManager.IMPORTANCE_DEFAULT));
             m.createNotificationChannel(new NotificationChannel(KM, "Atualizar quilometragem", NotificationManager.IMPORTANCE_DEFAULT));
+            m.createNotificationChannel(new NotificationChannel(DOCS, "Documentos e vencimentos", NotificationManager.IMPORTANCE_DEFAULT));
         }
     }
     static boolean enabled(Context c) {
@@ -71,7 +72,7 @@ public final class CareAlarm extends BroadcastReceiver {
             if (!rows.moveToFirst()) return null;
             JSONObject data = new JSONObject(rows.getString(0));
             int schema = data.getInt("schema");
-            if (schema != 1 && schema != 2 && schema != 3) throw new IllegalStateException("Unsupported schema");
+            if (schema != 1 && schema != 2 && schema != 3 && schema != 4) throw new IllegalStateException("Unsupported schema");
             return data;
         }
     }
@@ -111,8 +112,7 @@ public final class CareAlarm extends BroadcastReceiver {
                 id, "odometer", 0, 480, first));
         }
         JSONArray tasks = data.optJSONArray("careTasks");
-        if (tasks == null) return result;
-        for (int i = 0; i < tasks.length(); i++) {
+        for (int i = 0; tasks != null && i < tasks.length(); i++) {
             JSONObject t = tasks.getJSONObject(i);
             if (t.getBoolean("archived")) continue;
             String vehicle = t.getString("vehicleId");
@@ -133,6 +133,20 @@ public final class CareAlarm extends BroadcastReceiver {
             result.add(new Notice("review".equals(t.optString("category")) ? REVIEWS : CHECKS,
                 t.getString("title"), name(v) + " · confira o prazo no Miau Carro",
                 vehicle, t.getString("id"), t.getInt("revision"), minute, first));
+        }
+        JSONArray records = data.optJSONArray("records");
+        for (int i = 0; records != null && i < records.length(); i++) {
+            JSONObject record = records.getJSONObject(i);
+            if (!"document".equals(record.getString("kind")) || record.getBoolean("renewed")) continue;
+            String vehicle = record.isNull("vehicleId") ? "" : record.getString("vehicleId");
+            JSONObject v = vehicles.get(vehicle);
+            if (!vehicle.isEmpty() && v == null) throw new IllegalStateException("Missing vehicle");
+            int lead = record.getInt("leadDays"), minute = record.getInt("reminderMinute");
+            if (lead < 0 || lead > 90 || minute < 0 || minute > 1439) throw new IllegalStateException("Invalid document");
+            LocalDate due = LocalDate.parse(record.getString("day"));
+            result.add(new Notice(DOCS, record.getString("title"),
+                (v == null ? "Documento pessoal" : name(v)) + " · confira o vencimento",
+                vehicle, "doc:" + record.getString("id"), record.getInt("revision"), minute, due.minusDays(lead)));
         }
         return result;
     }
@@ -162,7 +176,9 @@ public final class CareAlarm extends BroadcastReceiver {
             ZonedDateTime now = ZonedDateTime.now();
             LocalDate today = now.toLocalDate();
             ZoneId zone = now.getZone();
-            List<Notice> notices = plan(read(c), today, zone);
+            JSONObject snapshot = read(c);
+            List<Notice> notices = plan(snapshot, today, zone);
+            RecordFiles.sweep(c, snapshot);
             SharedPreferences state = c.getSharedPreferences("care_alarm_v1", Context.MODE_PRIVATE);
             Set<String> keep = new HashSet<>();
             ZonedDateTime next = null;
