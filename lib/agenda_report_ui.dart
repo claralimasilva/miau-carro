@@ -202,7 +202,7 @@ class HelpPage extends StatelessWidget {
       ['Gastos','Registre o abastecimento e se completou o tanque. O consumo usa ciclos completos válidos; marque a lacuna quando houver abastecimentos não registrados.'],
       ['Manuais','Importe o PDF correto da versão do veículo; busca interna requer Android 15+. PDFs digitalizados podem precisar de um leitor externo.'],
       ['Backup e conta','Guarde a senha exclusiva do backup. Limites: 24 MiB local, 6 MiB nuvem. Conta opcional; documentos e manuais não entram na garagem compartilhada.'],
-      ['Sincronização','Receba a primeira versão e habilite por veículo. Alterações locais ficam preservadas; conflitos exigem escolha. Não garantimos sincronização com o processo encerrado.'],
+      ['Sincronização','Receba a primeira versão e habilite por veículo. Alterações locais ficam preservadas; conflitos exigem escolha. Operações iniciadas podem terminar ao ir para segundo plano enquanto o Android mantém o processo ativo. Não há garantia com o app encerrado.'],
       ['Notificações','Permita os canais nos ajustes Android. Economia de bateria e encerramento forçado podem atrasar ou impedir avisos.'],
     ])ExpansionTile(tilePadding:EdgeInsets.zero,title:Text(entry[0]),children:[Padding(padding:const EdgeInsets.only(bottom:12),child:Text(entry[1]))]),
     const Divider(),

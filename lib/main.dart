@@ -70,7 +70,10 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
     g.addListener(onGarageChanged);
     if (ReminderBridge.supported) {
       ReminderBridge.channel.setMethodCallHandler((call) async {
-        if (call.method == 'destinationReady' && mounted) await handleReminder();
+        if (call.method == 'destinationReady' && mounted) {
+          _reminderSignal=true;
+          await handleReminder();
+        }
       });
     }
     WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) unawaited(handleReminder()); });
@@ -85,6 +88,7 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
   void didPopNext() { WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) unawaited(handleReminder()); }); }
   GarageSnapshot? _lastSnapshot;
   void onGarageChanged() {
+    if (!g.busy && (_pendingReminder != null || _reminderSignal)) unawaited(handleReminder());
     if (!g.busy && !g.loadFailed && g.snapshot != null && !identical(_lastSnapshot, g.snapshot)) {
       _lastSnapshot = g.snapshot;
       unawaited(ReminderBridge.refresh());
@@ -93,9 +97,11 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
   }
   bool _routingReminder = false;
   Map<String,dynamic>? _pendingReminder;
+  bool _reminderSignal=false;
   Future<void> handleReminder() async {
     if (_routingReminder || opening || g.busy || g.snapshot == null || !mounted || ModalRoute.of(context)?.isCurrent != true) return;
     _routingReminder = true;
+    _reminderSignal=false;
     try {
       final incoming = await ReminderBridge.takeDestination();
       if (!mounted) return;
@@ -106,7 +112,7 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
       final vehicleId = dest['vehicleId'];
       final taskId = dest['taskId'];
       if (taskId is String && taskId.startsWith('doc:')) {
-        final docs = g.snapshot!.records.where((r) => r.id == taskId.substring(4) && r.kind == 'document' && !r.renewed && r.revision == dest['revision'] && (r.vehicleId ?? '') == vehicleId);
+        final docs = g.snapshot!.records.where((r) => r.id == taskId.substring(4) && r.kind == 'document' && !r.isManual && !r.renewed && r.revision == dest['revision'] && (r.vehicleId ?? '') == vehicleId);
         if (docs.isEmpty) return;
         final doc = docs.first;
         Vehicle? owner;
@@ -149,7 +155,7 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
     } catch (_) { /* stale notification is not an action on the garage */ }
     finally {
       _routingReminder = false;
-      if (_pendingReminder != null && mounted && !g.busy && !opening && ModalRoute.of(context)?.isCurrent == true) {
+      if ((_pendingReminder != null || _reminderSignal) && mounted && !g.busy && !opening && ModalRoute.of(context)?.isCurrent == true) {
         WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) unawaited(handleReminder()); });
       }
     }

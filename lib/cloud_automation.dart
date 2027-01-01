@@ -84,6 +84,8 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
   bool busy=false, _disposed=false, _foreground=true, _started=false;
   bool automaticBackup=false;
   bool _tickPending=false;
+  DateTime? _finishUntil;
+  bool get _canFinish => !_disposed && (_foreground || (_finishUntil?.isAfter(DateTime.now()) ?? false));
   int cloudRevision=0;
   Set<String> automaticShares={};
   Map<String,String> shareStatus={};
@@ -151,10 +153,16 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     _debounce=Timer(immediate?Duration.zero:const Duration(seconds:5),()=>unawaited(tick()));
   }
   @override void didChangeAppLifecycleState(AppLifecycleState state) {
+    final wasForeground=_foreground;
     _foreground=state==AppLifecycleState.resumed;
     if (_foreground) {
+      _finishUntil=null;
       schedule(immediate:true);
     } else {
+      // Let already authorized in-flight work finish during a bounded grace
+      // while Android keeps the process alive; never start new background ticks.
+      if (wasForeground && busy) _finishUntil=DateTime.now().add(const Duration(seconds:20));
+      if (state==AppLifecycleState.detached) _finishUntil=null;
       _debounce?.cancel();
     }
   }
@@ -268,7 +276,7 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     final bytes=await codec.encode(snapshot,secret,limit:BackupSize.cloudLimit);
-    if (_disposed || !_foreground) return;
+    if (!_canFinish) return;
     // Reuse the persisted id when a server commit succeeded but its response was lost.
     final pendingRaw=await cloud.storage.read(key:_key('pending_backup'));
     final pending=pendingRaw==null?null:jsonDecode(pendingRaw) as Map<String,dynamic>;
@@ -302,7 +310,7 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     // Validate the entire local merge (including private collisions) before
     // any remote writes. CAS prevents overwriting a newer remote revision.
     final merged=mergeShared(local,combined);
-    if (_disposed || !_foreground) return;
+    if (!_canFinish) return;
     if (garage.snapshot?.encode()!=local.encode() || garage.busy) return;
     var next=revision;
     // Commit received changes locally before sending. A failed local write
@@ -312,7 +320,7 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
       await garage.restoreSnapshot(merged,local.encode());
     }
     final expected=changedLocal?merged.encode():local.encode();
-    if (_disposed || !_foreground || garage.busy || garage.snapshot?.encode()!=expected) return;
+    if (!_canFinish || garage.busy || garage.snapshot?.encode()!=expected) return;
     if (!sameScope(remote,combined)) {
       await cloud.publish(id,revision,combined); next++;
     }
