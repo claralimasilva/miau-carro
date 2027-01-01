@@ -22,12 +22,13 @@ final class RecordFiles {
     private final MainActivity activity;
     private MethodChannel.Result pending;
     private boolean pendingPdf;
+    private boolean downloading;
 
     RecordFiles(MainActivity activity, BinaryMessenger messenger) {
         this.activity = activity;
         new MethodChannel(messenger, "br.com.miau.carro/record_files").setMethodCallHandler((call, result) -> {
             if ("pick".equals(call.method) || "pickPdf".equals(call.method)) {
-                if (pending != null) { result.error("busy", "Seleção em andamento.", null); return; }
+                if (pending != null || downloading) { result.error("busy", "Seleção em andamento.", null); return; }
                 try {
                     pendingPdf = "pickPdf".equals(call.method);
                     Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -37,6 +38,8 @@ final class RecordFiles {
                     pending = result;
                     activity.startActivityForResult(intent, REQUEST);
                 } catch (Exception e) { pending = null; result.error("picker", "Seletor indisponível.", null); }
+            } else if ("downloadPdf".equals(call.method)) {
+                downloadPdf(call.argument("url"), call.argument("name"), result);
             } else if ("open".equals(call.method)) {
                 try {
                     String id = call.argument("id");
@@ -45,10 +48,100 @@ final class RecordFiles {
                     Uri uri = FileProvider.getUriForFile(activity, activity.getPackageName() + ".updates", file);
                     Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime(id))
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    activity.startActivity(Intent.createChooser(view, "Abrir anexo"));
+                    if ("application/pdf".equals(mime(id))) activity.startActivity(view);
+                    else activity.startActivity(Intent.createChooser(view, "Abrir anexo"));
                     result.success(null);
                 } catch (Exception e) { result.error("open", "Anexo ou visualizador indisponível.", null); }
             } else result.notImplemented();
+        });
+    }
+    // Only direct manufacturer PDF URLs, never search HTML, redirects or user credentials.
+    static java.net.URI manualUri(String value) throws Exception {
+        if (value == null || value.length() > 2048) throw new IOException("Invalid URL");
+        java.net.URI uri = new java.net.URI(value);
+        String host = uri.getHost(), path = uri.getPath();
+        if (!"https".equals(uri.getScheme()) || uri.getUserInfo() != null || uri.getPort() != -1 ||
+                uri.getRawQuery() != null || uri.getRawFragment() != null || host == null || path == null ||
+                !uri.equals(uri.normalize()) || path.contains("/../") || path.contains("\\") ||
+                !path.toLowerCase(Locale.ROOT).endsWith(".pdf")) throw new IOException("Invalid PDF");
+        boolean allowed = ("servicos.fiat.com.br".equals(host) &&
+                path.startsWith("/content/dam/fiat/products/handbooks/")) ||
+            ("www.vw.com.br".equals(host) &&
+                path.startsWith("/idhub/content/dam/onehub_pkw/importers/br/literatura-de-bordo/")) ||
+            ("www.honda.com.br".equals(host) &&
+                path.startsWith("/pos-venda/motos/sites/customer_service_motos/files/manuais/"));
+        if (!allowed) throw new IOException("Unknown manufacturer source");
+        return uri;
+    }
+    private void downloadPdf(String url, String name, MethodChannel.Result callback) {
+        if (pending != null || downloading) {
+            callback.error("busy", "Outro arquivo está em andamento.", null);
+            return;
+        }
+        downloading = true;
+        IO.execute(() -> {
+            File destination = null;
+            javax.net.ssl.HttpsURLConnection connection = null;
+            Map<String, Object> metadata = null;
+            try {
+                java.net.URI source = manualUri(url);
+                long deadline = android.os.SystemClock.elapsedRealtime() + 45000L;
+                connection = (javax.net.ssl.HttpsURLConnection) source.toURL().openConnection();
+                connection.setConnectTimeout(8000);
+                connection.setReadTimeout(8000);
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestProperty("Accept", "application/pdf");
+                connection.setRequestProperty("Accept-Encoding", "identity");
+                if (connection.getResponseCode() != 200) throw new IOException("PDF unavailable");
+                int expected = connection.getContentLength();
+                if (expected > LIMIT) throw new IOException("File too big");
+                String id = UUID.randomUUID().toString().replace("-", "") + ".pdf";
+                long total = 0;
+                try (BufferedInputStream in = new BufferedInputStream(connection.getInputStream())) {
+                    byte[] head = new byte[12];
+                    int n = 0;
+                    while (n < head.length) {
+                        if (android.os.SystemClock.elapsedRealtime() > deadline) throw new IOException("Timeout");
+                        int count = in.read(head, n, head.length - n);
+                        if (count < 0) break;
+                        n += count;
+                    }
+                    if (!".pdf".equals(extension(head, n))) throw new IOException("PDF required");
+                    destination = safeFile(activity, id);
+                    total = n;
+                    try (FileOutputStream out = new FileOutputStream(destination)) {
+                        out.write(head, 0, n);
+                        byte[] buffer = new byte[32768];
+                        int count;
+                        while ((count = in.read(buffer)) != -1) {
+                            total += count;
+                            if (total > LIMIT || android.os.SystemClock.elapsedRealtime() > deadline)
+                                throw new IOException("Download limit");
+                            out.write(buffer, 0, count);
+                        }
+                        if (expected >= 0 && expected != total) throw new IOException("Incomplete PDF");
+                        out.getFD().sync();
+                    }
+                }
+                String safeName = name == null ? "Manual.pdf" : name.replaceAll("[\\p{Cntrl}/\\\\]", "_").trim();
+                if (safeName.isEmpty()) safeName = "Manual.pdf";
+                if (safeName.length() > 120) safeName = safeName.substring(0, 120);
+                metadata = new HashMap<>();
+                metadata.put("id", id);
+                metadata.put("name", safeName);
+                metadata.put("mime", "application/pdf");
+                metadata.put("bytes", total);
+            } catch (Exception ignored) {
+                if (destination != null) destination.delete();
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+            final Map<String, Object> result = metadata;
+            activity.runOnUiThread(() -> {
+                downloading = false;
+                if (result == null) callback.error("download", "PDF indisponível ou maior que 10 MiB.", null);
+                else callback.success(result);
+            });
         });
     }
     private static File directory(android.content.Context c) {

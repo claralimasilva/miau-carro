@@ -10,6 +10,7 @@ import 'garage.dart';
 import 'records.dart';
 import 'records_ui.dart';
 import 'vehicle_research.dart';
+import 'manual_catalog.dart';
 
 const manualTopics = <String>['Revisão', 'Óleo', 'Arrefecimento', 'Pneus', 'Freios',
   'Transmissão', 'Luzes do painel', 'Bateria', 'Especificações'];
@@ -47,6 +48,7 @@ class ManualPage extends StatefulWidget {
 
 class _ManualPageState extends State<ManualPage> {
   bool busy = false;
+  bool downloading = false;
   String? error;
   GarageController get garage => widget.garage;
   Future<void> act(Future<void> Function() action) async {
@@ -67,9 +69,50 @@ class _ManualPageState extends State<ManualPage> {
     await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) =>
       ManualEntryForm(garage: garage, vehicleId: vehicle.id, item: item)));
   });
-  Future<void> openPdf(Vehicle vehicle, VehicleRecord item) => act(() async {
+  Future<void> consultPdf(Vehicle vehicle, VehicleRecord item) => act(() async {
     await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) =>
       ManualSearchPage(garage: garage, vehicleId: vehicle.id, manual: item)));
+  });
+  Future<void> openPdf(VehicleRecord item) => act(() async {
+    await RecordFilesBridge.open(item.attachments.single);
+  });
+  bool stillCurrent(Vehicle expected) {
+    final snapshot=garage.snapshot;
+    return snapshot!=null && !garage.loadFailed && snapshot.vehicles.any((v)=>
+      v.id==expected.id && v.kind==expected.kind && v.make==expected.make &&
+      v.model==expected.model && v.year==expected.year && v.transmission==expected.transmission);
+  }
+  Future<void> downloadManual(Vehicle v,ManualSource source) => act(() async {
+    if(!source.sameModel(v) || !stillCurrent(v)) return;
+    if(!source.exactYear(v)){
+      final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+        scrollable:true,title:const Text('Abrir outra edição?'),
+        content:Text('O PDF é da edição ${source.edition}; o ano do veículo é ${v.year??"não informado"}. Confira se corresponde ao seu veículo antes de consultar especificações.'),
+        actions:[
+          TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancelar')),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Baixar e abrir PDF')),
+        ],
+      ));
+      if(!mounted || yes!=true || !stillCurrent(v))return;
+    }
+    final id=source.recordId(v.id);
+    final existing=garage.snapshot!.records.where((r)=>r.id==id && r.vehicleId==v.id && r.documentKind=='manual');
+    if(existing.isNotEmpty){
+      await RecordFilesBridge.open(existing.first.attachments.single);
+      return;
+    }
+    setState(()=>downloading=true);
+    try {
+      final file=await RecordFilesBridge.downloadPdf(source.url,'${source.title}.pdf');
+      if(!mounted || !stillCurrent(v))return;
+      final item=source.record(v,file);
+      await garage.saveRecord(item);
+      if(!mounted || !stillCurrent(v))return;
+      try{await RecordFilesBridge.open(file);}
+      catch(_){if(mounted)setState(()=>error='O manual foi salvo. Toque nele para tentar abrir em um visualizador PDF.');}
+    } catch (_) {
+      if(mounted)setState(()=>error='Não foi possível baixar ou salvar o PDF. Confira a conexão ou importe uma cópia de até 10 MiB.');
+    } finally {if(mounted)setState(()=>downloading=false);}
   });
   Future<void> remove(VehicleRecord item) => act(() async {
     final yes = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
@@ -101,6 +144,8 @@ class _ManualPageState extends State<ManualPage> {
       ..sort((a,b) => b.day.compareTo(a.day));
     final manuals = items.where((r) => r.documentKind == 'manual');
     final notes = items.where((r) => r.documentKind == 'manual-note');
+    final catalog=manualsFor(vehicle);
+    final sources=catalog.where((source)=>!manuals.any((r)=>r.id==source.recordId(vehicle.id))).toList();
     final disabled = busy || garage.busy;
     return PopScope(canPop: !busy, child: Scaffold(
       appBar: AppBar(title: const Text('Manual e ferramentas')),
@@ -109,22 +154,43 @@ class _ManualPageState extends State<ManualPage> {
         Text([vehicle.make, vehicle.model, if (vehicle.year != null) '${vehicle.year}', vehicle.transmission].where((x) => x.isNotEmpty).join(' · ')),
         const SizedBox(height: 16),
         Text('Manuais do veículo', style: Theme.of(context).textTheme.titleLarge),
-        const Text('Importe o PDF correto para o modelo, ano e motorização. O arquivo fica privado e disponível offline. Até 10 MiB por PDF.'),
-        const SizedBox(height: 12),
-        FilledButton.icon(onPressed:disabled?null:()=>act(()async{
-          await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>VehicleResearchPage(vehicle:vehicle)));
-        }),icon:const Icon(Icons.search),label:const Text('Buscar manual e informações na internet')),
-        OutlinedButton.icon(onPressed: disabled || !RecordFilesBridge.supported ? null : () => importPdf(vehicle),
-          icon: const Icon(Icons.picture_as_pdf_outlined), label: const Text('Importar manual PDF')),
-        if (manuals.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Nenhum manual importado.')),
+        const Text('Toque em um manual salvo para abrir o PDF. Os arquivos ficam privados e disponíveis offline.'),
+        if(downloading) ...[
+          const SizedBox(height:8),
+          const LinearProgressIndicator(semanticsLabel:'Baixando manual'),
+          const Text('Baixando PDF oficial…'),
+        ],
+        if(error!=null) Padding(padding:const EdgeInsets.only(top:8),child:Text(error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
+        if (manuals.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Nenhum manual salvo.')),
         for (final item in manuals) Card(child: ListTile(
           leading: const Icon(Icons.menu_book_outlined),
           title: Text(item.title), subtitle: Text(item.attachments.single.name),
-          onTap: disabled ? null : () => openPdf(vehicle, item),
+          onTap: disabled ? null : () => openPdf(item),
           trailing: PopupMenuButton<String>(enabled: !disabled, tooltip: 'Opções do manual',
-            itemBuilder: (_) => const [PopupMenuItem(value:'edit',child:Text('Editar identificação')),PopupMenuItem(value:'delete',child:Text('Remover manual'))],
-            onSelected: (v) { if (v == 'edit') { note(vehicle,item:item); } else { remove(item); } }),
+            itemBuilder: (_) => const [PopupMenuItem(value:'search',child:Text('Pesquisar no PDF')),PopupMenuItem(value:'edit',child:Text('Editar identificação')),PopupMenuItem(value:'delete',child:Text('Remover manual'))],
+            onSelected: (v) { if (v == 'search') { consultPdf(vehicle,item); } else if (v == 'edit') { note(vehicle,item:item); } else { remove(item); } }),
         )),
+        const SizedBox(height:12),
+        if(sources.isNotEmpty) ...[
+          Text('PDFs oficiais disponíveis',style:Theme.of(context).textTheme.titleMedium),
+          if(!catalog.any((source)=>source.exactYear(vehicle)))
+            const Text('Não há edição do ano cadastrado no catálogo. Você pode consultar outra edição do mesmo modelo.'),
+          for(final source in sources) Card(child:ListTile(
+            leading:const Icon(Icons.picture_as_pdf_outlined),
+            title:Text(source.title),
+            subtitle:Text(source.exactYear(vehicle)?'Baixar e abrir PDF':'Outra edição · confira antes de usar'),
+            trailing:const Icon(Icons.download_outlined),
+            onTap:disabled || !RecordFilesBridge.supported?null:()=>downloadManual(vehicle,source),
+          )),
+        ] else if(manuals.isEmpty)
+          const Text('Ainda não temos um PDF oficial para este modelo no catálogo. Importe uma cópia do manual.'),
+        const SizedBox(height:8),
+        OutlinedButton.icon(onPressed: disabled || !RecordFilesBridge.supported ? null : () => importPdf(vehicle),
+          icon: const Icon(Icons.picture_as_pdf_outlined), label: const Text('Importar manual PDF')),
+        const SizedBox(height:8),
+        TextButton.icon(onPressed:disabled?null:()=>act(()async{
+          await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>VehicleResearchPage(vehicle:vehicle)));
+        }),icon:const Icon(Icons.search),label:const Text('Pesquisar informações do veículo')),
         const SizedBox(height: 20),
         Text('Especificações e anotações', style: Theme.of(context).textTheme.titleLarge),
         const Text('Registre valores e unidades exatamente como no manual, com a página e a versão. Não são recomendações automáticas.'),
@@ -154,8 +220,7 @@ class _ManualPageState extends State<ManualPage> {
         ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.health_and_safety_outlined),
           title: const Text('Checklist de emergência'), subtitle: const Text('Preparação, assistência e sinalização'),
           onTap: disabled ? null : () => emergency(vehicle)),
-        if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
-        if (busy) const LinearProgressIndicator(),
+        if (busy && !downloading) const LinearProgressIndicator(),
       ])),
     ));
   });

@@ -15,6 +15,11 @@ class RecordFilesBridge {
     final data = await _channel.invokeMapMethod<String, dynamic>(pdfOnly ? 'pickPdf' : 'pick');
     return data == null ? null : RecordAttachment.fromJson(data);
   }
+  static Future<RecordAttachment> downloadPdf(String url,String name) async {
+    final data=await _channel.invokeMapMethod<String,dynamic>('downloadPdf',{'url':url,'name':name});
+    if(data==null)throw StateError('PDF indisponível');
+    return RecordAttachment.fromJson(data);
+  }
   static Future<void> open(RecordAttachment file) =>
       _channel.invokeMethod<void>('open', {'id': file.id});
 }
