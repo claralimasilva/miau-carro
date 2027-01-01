@@ -49,6 +49,9 @@ class CareSummary extends StatelessWidget {
         const Text('Cadastre verificações e revisões para acompanhar os vencimentos.')
       else ...[
         Text('$due em atenção · $soon próximos do vencimento'),
+        for(final task in tasks.take(3)) ListTile(contentPadding:EdgeInsets.zero,dense:true,
+          leading:Icon(task.category=='review'?Icons.build_outlined:Icons.check_circle_outline),
+          title:Text(task.title),subtitle:Text([_status(task.status(now,vehicle.odometer)),if(task.dueDay!=null)_date(task.dueDay!),if(task.dueKm!=null)'${task.dueKm} km'].join(' · '))),
         if (tasks.any((t) => t.dueKm != null && vehicle.odometer == null))
           const Text('Informe a quilometragem para calcular os lembretes por km.'),
       ],

@@ -11,6 +11,7 @@ import 'expenses_ui.dart';
 import 'expenses.dart';
 import 'records_ui.dart';
 import 'manual_ui.dart';
+import 'agenda_report_ui.dart';
 import 'care.dart';
 import 'reminders.dart';
 import 'app_update.dart';
@@ -170,6 +171,12 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
       if (mounted) setState(() => error = 'Não foi possível salvar. Os dados anteriores foram preservados. Tente novamente.');
     }
   }
+  Future<void> openTool(Widget page) async {
+    if (opening || g.busy || !mounted) return;
+    opening=true;
+    try { await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page)); }
+    finally { opening=false; }
+  }
   Future<void> openManual(Vehicle vehicle) async {
     if (opening || g.busy || !mounted) return;
     opening = true;
@@ -238,7 +245,8 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
           if (active == null) ...[const Icon(Icons.directions_car_outlined, size: 64), const SizedBox(height: 16),
             Text('Sua garagem está vazia', style: Theme.of(context).textTheme.headlineSmall),
             const Text('Cadastre um veículo para começar.'), const SizedBox(height: 16),
-            FilledButton(onPressed: g.busy ? null : () => edit(), child: const Text('Cadastrar veículo')), const SizedBox(height: 8), OutlinedButton(onPressed: () => openRecords(null), child: const Text('Documentos pessoais'))]
+            FilledButton(onPressed: g.busy ? null : () => edit(), child: const Text('Cadastrar veículo')), const SizedBox(height: 8), OutlinedButton(onPressed: () => openRecords(null), child: const Text('Documentos pessoais')),
+            OutlinedButton.icon(onPressed: () => openTool(AgendaPage(garage:g)), icon:const Icon(Icons.calendar_month_outlined), label:const Text('Calendário'))]
           else ...[Text('Veículo ativo', style: Theme.of(context).textTheme.labelLarge), const SizedBox(height: 8),
             Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Icon(active.kind == 'car' ? Icons.directions_car_outlined : Icons.two_wheeler_outlined, size: 44),
@@ -249,11 +257,13 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
               const SizedBox(height: 12), FilledButton.tonal(onPressed: g.busy ? null : () => mileage(active), child: const Text('Atualizar km')),
             ]))), const SizedBox(height: 12), OutlinedButton(onPressed: () => setState(() => tab = 1), child: const Text('Ver garagem')), const SizedBox(height: 20),
             CareSummary(snapshot: s, vehicle: active, onOpen: () => setState(() => tab = 2)),
+            OutlinedButton.icon(onPressed: () => openTool(AgendaPage(garage:g,vehicleId:active.id)), icon:const Icon(Icons.calendar_month_outlined), label:const Text('Calendário de vencimentos')),
             const SizedBox(height: 16),
             Text('Gastos deste mês', style: Theme.of(context).textTheme.titleLarge),
             Text(money(ExpenseSummary(s.expenses, active.id, civilDay(DateTime.now()).substring(0, 7)).totalCents)),
             const SizedBox(height: 8),
             OutlinedButton(onPressed: () => setState(() => tab = 3), child: const Text('Ver gastos')),
+            OutlinedButton.icon(onPressed: () => openTool(ReportsPage(garage:g,vehicleId:active.id)), icon:const Icon(Icons.receipt_long_outlined), label:const Text('Relatórios PDF e CSV')),
             const SizedBox(height: 16),
             Text('Documentos e diário', style: Theme.of(context).textTheme.titleLarge),
             Text('${s.records.where((r) => (r.vehicleId == active.id || r.vehicleId == null) && r.needsAttention(DateTime.now())).length} documento(s) exigem atenção'),
@@ -284,6 +294,7 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
             const ReminderSettings(), const UpdateSettings(),
             BackupSettings(garage: g, automation: widget.automation),
             const ListTile(title: Text('Armazenamento local'), subtitle: Text('A garagem funciona sem conta. Backups e sincronização exigem autorização explícita nos ajustes.')),
+            ListTile(leading:const Icon(Icons.help_outline),title:const Text('Ajuda e novidades'),onTap:()=>openTool(const HelpPage())),
             const ListTile(title: Text('Sobre'), subtitle: Text('Miau Carro · Cuidados preventivos\nDesenvolvido por: Clara Cavalcante')),
           ])),
       ])), bottomNavigationBar: NavigationBar(labelBehavior: MediaQuery.sizeOf(context).width < 400 || MediaQuery.textScalerOf(context).scale(14) > 18 ? NavigationDestinationLabelBehavior.onlyShowSelected : NavigationDestinationLabelBehavior.alwaysShow, selectedIndex: tab, onDestinationSelected: (i) => setState(() => tab = i), destinations: const [
