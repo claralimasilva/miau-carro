@@ -35,7 +35,12 @@ class _ExpensePanelState extends State<ExpensePanel> {
   }
   String get period => annual ? month.year.toString() : civilDay(month).substring(0, 7);
   void changePeriod(int delta) {
-    setState(() => month = DateTime(month.year + (annual ? delta : 0), month.month + (annual ? 0 : delta)));
+    setState(() {
+      final next = DateTime(month.year + (annual ? delta : 0), month.month + (annual ? 0 : delta));
+      final now = DateTime.now();
+      final limit = DateTime(now.year, now.month);
+      month = next.isAfter(limit) ? limit : next;
+    });
   }
   bool get canNext {
     final now = DateTime.now();
@@ -56,7 +61,7 @@ class _ExpensePanelState extends State<ExpensePanel> {
     try {
       final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
         title: const Text('Excluir registro?'), scrollable: true,
-        content: Text('${money(entry.cents)} · ${displayDay(entry.day)} será removido. Se for abastecimento, o consumo será recalculado; o km atual do veículo não será alterado.'),
+        content: Text('${money(entry.cents)} · ${displayDay(entry.day)} será removido. Se for abastecimento, o consumo será recalculado; o km atual do veículo não será alterado. Se este abastecimento realmente aconteceu, marque o próximo como ciclo anterior incompleto.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Excluir registro')),
@@ -83,6 +88,16 @@ class _ExpensePanelState extends State<ExpensePanel> {
         return at != 0 ? at : b.id.compareTo(a.id);
       });
     final theme = Theme.of(context);
+    final now = DateTime.now();
+    final elapsedMonths = month.year == now.year ? now.month : 12;
+    final monthlyCents = List<int>.filled(elapsedMonths, 0);
+    if (annual) {
+      for (final e in all.where((e) => e.vehicleId == vehicle.id && e.day.startsWith(period))) {
+        final index = int.parse(e.day.substring(5, 7)) - 1;
+        if (index >= 0 && index < elapsedMonths) monthlyCents[index] += e.cents;
+      }
+    }
+    final maximumMonth = monthlyCents.fold<int>(0, (a, b) => a > b ? a : b);
     return CustomScrollView(
       key: PageStorageKey('expenses-${vehicle.id}'),
       slivers: [
@@ -123,6 +138,25 @@ class _ExpensePanelState extends State<ExpensePanel> {
                 if (summary.fillCount > 0) Text('${summary.fillCount} abastecimentos · ${decimalUnits(summary.milliliters, 3)} L'),
               ],
             ))),
+            if (annual) ...[
+              const SizedBox(height: 12),
+              Text('Média mensal registrada: ${money((summary.totalCents / elapsedMonths).round())}'),
+              const Text('Inclui os meses sem registros; no ano atual, inclui o mês em andamento.'),
+              if (maximumMonth > 0) ...[
+                const SizedBox(height: 12),
+                Text('Evolução mensal', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 8),
+                for (var i = 0; i < monthlyCents.length; i++)
+                  Padding(padding: const EdgeInsets.only(bottom: 8), child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('${months[i]} · ${money(monthlyCents[i])}'),
+                      const SizedBox(height: 4),
+                      LinearProgressIndicator(value: monthlyCents[i] / maximumMonth,
+                        semanticsLabel: '${months[i]}: ${money(monthlyCents[i])}'),
+                    ],
+                  )),
+              ],
+            ],
             if (summary.byCategory.isNotEmpty) ...[
               const SizedBox(height: 16),
               Text('Gastos por categoria', style: theme.textTheme.titleMedium),
@@ -237,7 +271,11 @@ class _ExpenseFormState extends State<ExpenseForm> {
   }
   bool get canUpdateKm {
     final value = int.tryParse(km.text);
-    final current = widget.garage.snapshot?.vehicles.where((v) => v.id == widget.vehicle.id).firstOrNull?.odometer;
+    final vehicles = widget.garage.snapshot?.vehicles ?? const <Vehicle>[];
+    int? current;
+    for (final v in vehicles) {
+      if (v.id == widget.vehicle.id) { current = v.odometer; break; }
+    }
     return widget.fuel && widget.entry == null && day == civilDay(DateTime.now()) &&
       value != null && value <= 9999999 && value >= (current ?? 0);
   }
