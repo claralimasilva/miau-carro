@@ -271,10 +271,16 @@ class _RecordFormState extends State<RecordForm> {
           decoration: const InputDecoration(labelText: 'Tipo de documento', border: OutlineInputBorder()),
           items: [for (final e in documentKinds.entries.where((e) => e.key != 'cnh'))
             DropdownMenuItem(value: e.key, child: Text(e.value))],
-          onChanged: saving ? null : (value) { if (value != null) setState(() {
-            if (title.text == documentKinds[docKind]) title.text = documentKinds[value]!;
-            docKind = value;
-          }); }),
+          onChanged: saving ? null : (value) {
+            if (value != null) {
+              setState(() {
+                if (title.text == documentKinds[docKind]) {
+                  title.text = documentKinds[value]!;
+                }
+                docKind = value;
+              });
+            }
+          }),
         const SizedBox(height: 12),
       ],
       field(title, document ? 'Nome do documento' : trip ? 'Nome da viagem' : issue ? 'Problema observado' : 'Serviço realizado', 120, required: true),
