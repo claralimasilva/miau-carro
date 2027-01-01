@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:miau_sdk/miau_sdk.dart';
 import 'package:uuid/uuid.dart';
 import 'garage.dart';
+import 'care_ui.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -38,7 +39,15 @@ class GarageScreen extends StatefulWidget {
   @override
   State<GarageScreen> createState() => _GarageScreenState();
 }
-class _GarageScreenState extends State<GarageScreen> {
+class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver {
+  @override
+  void initState() { super.initState(); WidgetsBinding.instance.addObserver(this); }
+  @override
+  void dispose() { WidgetsBinding.instance.removeObserver(this); super.dispose(); }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) setState(() {});
+  }
   int tab = 0;
   bool opening = false;
   String? error;
@@ -63,7 +72,7 @@ class _GarageScreenState extends State<GarageScreen> {
     try {
       final yes = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
         title: const Text('Excluir veículo?'), scrollable: true,
-        content: Text('${v.name} será removido da garagem deste aparelho.'),
+        content: Text('${v.name} será removido da garagem deste aparelho, incluindo seus lembretes e histórico de cuidados.'),
         actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Excluir veículo'))]));
       if (!mounted || yes != true) return;
@@ -93,7 +102,7 @@ class _GarageScreenState extends State<GarageScreen> {
       if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
     ])));
     final active = s.active;
-    return Scaffold(appBar: AppBar(title: Text(tab == 0 ? 'Miau Carro' : tab == 1 ? 'Garagem' : 'Ajustes')),
+    return Scaffold(appBar: AppBar(title: Text(tab == 0 ? 'Miau Carro' : tab == 1 ? 'Garagem' : tab == 2 ? 'Cuidados' : 'Ajustes')),
       body: SafeArea(top: false, child: Column(children: [
         if (g.busy) const LinearProgressIndicator(semanticsLabel: 'Salvando garagem'),
         if (error != null) Padding(padding: const EdgeInsets.all(12), child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
@@ -110,7 +119,8 @@ class _GarageScreenState extends State<GarageScreen> {
               const SizedBox(height: 16), Text(active.odometer == null ? 'Quilometragem não informada' : '${formatKm(active.odometer!)} km', style: Theme.of(context).textTheme.titleLarge),
               if (active.odometerAt != null) Text('Atualizada em ${formatDate(active.odometerAt!.toLocal())}'),
               const SizedBox(height: 12), FilledButton.tonal(onPressed: g.busy ? null : () => mileage(active), child: const Text('Atualizar km')),
-            ]))), const SizedBox(height: 12), OutlinedButton(onPressed: () => setState(() => tab = 1), child: const Text('Ver garagem'))],
+            ]))), const SizedBox(height: 12), OutlinedButton(onPressed: () => setState(() => tab = 1), child: const Text('Ver garagem')), const SizedBox(height: 20),
+            CareSummary(snapshot: s, vehicle: active, onOpen: () => setState(() => tab = 2))],
         ]) : tab == 1 ? ListView.builder(key: const PageStorageKey('garagem'), padding: const EdgeInsets.all(16), itemCount: s.vehicles.length + 1,
           itemBuilder: (context, index) {
             if (index == 0) return Padding(padding: const EdgeInsets.only(bottom: 16), child: FilledButton.icon(onPressed: g.busy ? null : () => edit(), icon: const Icon(Icons.add), label: const Text('Adicionar veículo')));
@@ -122,12 +132,15 @@ class _GarageScreenState extends State<GarageScreen> {
                 onSelected: (action) { if (action == 'select') { perform(() => g.select(v.id)); } else if (action == 'edit') { edit(v); } else { remove(v); } },
                 itemBuilder: (_) => [if (s.activeId != v.id) const PopupMenuItem(value: 'select', child: Text('Tornar ativo')), const PopupMenuItem(value: 'edit', child: Text('Editar veículo')), const PopupMenuItem(value: 'delete', child: Text('Excluir veículo'))]),
             ));
-          }) : ListView(key: const PageStorageKey('ajustes'), padding: const EdgeInsets.all(16), children: const [
+          }) : tab == 2 ? (active == null ? ListView(padding: const EdgeInsets.all(16), children: [
+            const Text('Cadastre um veículo para criar cuidados.'), const SizedBox(height: 12),
+            FilledButton(onPressed: g.busy ? null : () => edit(), child: const Text('Cadastrar veículo')),
+          ]) : CarePanel(key: ValueKey(active.id), garage: g, vehicle: active)) : ListView(key: const PageStorageKey('ajustes'), padding: const EdgeInsets.all(16), children: const [
             ListTile(title: Text('Armazenamento local'), subtitle: Text('Sem login, sincronização ou envio de dados nesta versão.')),
-            ListTile(title: Text('Sobre'), subtitle: Text('Miau Carro 0.1.0 · Batch 1\nDesenvolvido por: Clara Cavalcante')),
+            ListTile(title: Text('Sobre'), subtitle: Text('Miau Carro 0.2.0 · Batch 2 (em desenvolvimento)\nDesenvolvido por: Clara Cavalcante')),
           ])),
       ])), bottomNavigationBar: NavigationBar(selectedIndex: tab, onDestinationSelected: (i) => setState(() => tab = i), destinations: const [
-        NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Início'), NavigationDestination(icon: Icon(Icons.directions_car_outlined), label: 'Garagem'), NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Ajustes')]),
+        NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Início'), NavigationDestination(icon: Icon(Icons.directions_car_outlined), label: 'Garagem'), NavigationDestination(icon: Icon(Icons.build_outlined), label: 'Cuidados'), NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Ajustes')]),
     );
   });
 }
