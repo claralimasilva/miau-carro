@@ -152,12 +152,17 @@ class _CloudPageState extends State<CloudPage> {
     });
   }
   String? _visibleUser;
+  bool _needsRefresh=true;
   void _changed() {
     if (!mounted) return;
     if (_visibleUser!=cloud.userId) {
-      _visibleUser=cloud.userId; backups=[]; shared=[];
+      _visibleUser=cloud.userId; backups=[]; shared=[]; _needsRefresh=true;
     }
     setState(() {});
+    if (!busy && cloud.userId!=null && _needsRefresh) {
+      _needsRefresh=false;
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && !busy) run(refresh); });
+    }
   }
   @override void dispose() {
     automation.removeListener(_changed);
@@ -175,7 +180,7 @@ class _CloudPageState extends State<CloudPage> {
     if (cloud.userId == null) return;
     final b = await cloud.backups(), s = await cloud.garages();
     for (final row in s) { validateShared(row['payload'], row['vehicle_id'] as String); }
-    if (mounted) setState(() { _visibleUser=cloud.userId; backups = b; shared = s; });
+    if (mounted) setState(() { _visibleUser=cloud.userId; _needsRefresh=false; backups = b; shared = s; });
   }
   Future<void> login() => run(() async {
     if (email.text.trim().isEmpty || password.text.isEmpty) throw const CloudFailure('Informe e-mail e senha da Conta Miau.');
@@ -305,10 +310,11 @@ class _CloudPageState extends State<CloudPage> {
     }
     final ok = await confirm('Compartilhar ${vehicle.name}?','A outra conta poderá ler e publicar alterações de cuidados, despesas e registros mecânicos sem anexos. CNH, documentos e arquivos ficam privados. Dados compartilhados não têm criptografia ponta a ponta.','Compartilhar');
     if (!mounted || !ok) return;
+    if (widget.garage.snapshot?.encode()!=snapshot.encode()) throw const CloudFailure('Garagem mudou. Confira o veículo antes de compartilhar.');
     final sharingId = const Uuid().v4();
     await cloud.createShared(sharingId, recipient, sharedSubset(snapshot, vehicle.id));
     await automation.remember(sharingId, 0, sharedSubset(snapshot, vehicle.id));
-    member.clear();
+    if (mounted) member.clear();
     await refresh();
     if (mounted) setState(() => message = 'Garagem compartilhada com a conta indicada.');
   });
@@ -349,6 +355,7 @@ class _CloudPageState extends State<CloudPage> {
       'A versão compartilhada ${row['revision']} de ${remote.active!.name} será substituída. Revise as alterações da outra pessoa antes. Se a versão mudar durante o envio, a operação será recusada.',
       'Publicar alterações');
     if (!mounted || !ok) return;
+    if (widget.garage.snapshot?.encode()!=local.encode()) throw const CloudFailure('Garagem mudou. Revise antes de publicar.');
     await cloud.publish(row['id'] as String, row['revision'] as int, sharedSubset(local,id));
     await automation.remember(row['id'] as String, (row['revision'] as int) + 1, sharedSubset(local,id));
     await refresh();

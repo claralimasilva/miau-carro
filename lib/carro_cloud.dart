@@ -198,11 +198,19 @@ class CarroCloud {
     if (result is! List || result.length != 1) throw const CloudFailure('Backup não encontrado ou não excluído.');
   }
   Future<List<Map<String,dynamic>>> garages() async {
-    final data = await _rest('GET','miau_carro_shared',query:{
-      'select':'id,owner_id,member_id,vehicle_id,revision,updated_at,payload',
-      'order':'updated_at.desc','limit':'100',
-    });
-    return (data as List).cast<Map<String,dynamic>>();
+    final rows=<Map<String,dynamic>>[];
+    // Small pages keep even maximum-sized payloads under the HTTP response cap.
+    for (var offset=0;;offset+=4) {
+      final data=await _rest('GET','miau_carro_shared',query:{
+        'select':'id,owner_id,member_id,vehicle_id,revision,updated_at,payload',
+        'order':'id.asc','limit':'4','offset':offset.toString(),
+      });
+      final page=(data as List).cast<Map<String,dynamic>>();
+      rows.addAll(page);
+      if (page.length<4) break;
+      if (rows.length>400) throw const CloudFailure('Muitos compartilhamentos. Revise a lista antes de sincronizar.');
+    }
+    return rows;
   }
   Future<void> createShared(String id, String partner, GarageSnapshot subset) async {
     await _rest('POST','miau_carro_shared',body:{

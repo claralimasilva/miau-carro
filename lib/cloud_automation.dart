@@ -96,13 +96,18 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     if (id==null) throw const CloudFailure('Entre na Conta Miau.');
     return 'miau_carro_${id}_$suffix';
   }
+  Future<String> _baselineKey(String id) async {
+    final epoch=await cloud.storage.read(key:'miau_carro_baseline_epoch') ?? 'initial';
+    return _key('baseline_${epoch}_$id');
+  }
   Future<SharedVersion?> readVersion(String id) async {
-    final raw=await cloud.storage.read(key:_key('baseline_$id'));
+    final raw=await cloud.storage.read(key:await _baselineKey(id));
     if (raw==null) return null;
     return SharedVersion.fromJson(jsonDecode(raw) as Map<String,dynamic>);
   }
-  Future<void> remember(String id,int revision,GarageSnapshot snapshot) =>
-    cloud.storage.write(key:_key('baseline_$id'),value:jsonEncode(SharedVersion(revision,entityHashes(snapshot)).toJson()));
+  Future<void> remember(String id,int revision,GarageSnapshot snapshot) async {
+    await cloud.storage.write(key:await _baselineKey(id),value:jsonEncode(SharedVersion(revision,entityHashes(snapshot)).toJson()));
+  }
 
   Future<void> _readConfig() async {
     final user=cloud.userId;
@@ -198,7 +203,14 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     if (enable) await _authorizeAutomation();
     final next={...automaticShares};
     if (enable) {
-      if (await readVersion(id)==null) throw const CloudFailure('Receba ou publique a versão inicial primeiro.');
+      if (await readVersion(id)==null) throw const CloudFailure('Receba a versão inicial primeiro.');
+      final rows=await cloud.garages();
+      final target=rows.where((r)=>r['id']==id);
+      if (target.isEmpty) throw const CloudFailure('Compartilhamento indisponível.');
+      final vehicle=target.first['vehicle_id'];
+      if (rows.any((r)=>r['id']!=id && next.contains(r['id']) && r['vehicle_id']==vehicle)) {
+        throw const CloudFailure('Este veículo já sincroniza com outro compartilhamento. Desative-o antes.');
+      }
       next.add(id);
     } else {
       next.remove(id);
@@ -210,6 +222,7 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
   /// committing restored data, including after process restart.
   Future<void> pauseAll() async {
     await cloud.storage.delete(key:'miau_carro_auto_owner');
+    await cloud.storage.write(key:'miau_carro_baseline_epoch',value:const Uuid().v4());
     if (cloud.userId!=null) {
       await cloud.storage.delete(key:_key('auto_backup'));
       await cloud.storage.delete(key:_key('auto_shares'));
@@ -232,8 +245,9 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     final raw=await cloud.storage.read(key:_key('last_backup'));
     final last=raw==null?null:jsonDecode(raw) as Map<String,dynamic>;
     final at=DateTime.tryParse(last?['at']?.toString()??'');
-    if (last?['hash']==hash || (at!=null && DateTime.now().difference(at)<const Duration(hours:24))) return;
+    if (last?['hash']==hash || (at!=null && !DateTime.now().difference(at).isNegative && DateTime.now().difference(at)<const Duration(hours:24))) return;
     final bytes=await codec.encode(snapshot,secret);
+    if (_disposed || !_foreground) return;
     await cloud.uploadBackup(const Uuid().v4(),bytes);
     await cloud.storage.write(key:_key('last_backup'),value:jsonEncode({'hash':hash,'at':DateTime.now().toUtc().toIso8601String()}));
     status='Backup automático enviado.';
@@ -260,6 +274,7 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     // Validate the entire local merge (including private collisions) before
     // any remote writes. CAS prevents overwriting a newer remote revision.
     final merged=mergeShared(local,combined);
+    if (_disposed || !_foreground) return;
     if (garage.snapshot?.encode()!=local.encode() || garage.busy) return;
     var next=revision;
     if (!sameScope(remote,combined)) {
