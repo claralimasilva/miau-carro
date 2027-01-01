@@ -188,7 +188,7 @@ class _ReportsPageState extends State<ReportsPage> {
       if(report.rows.isEmpty)const Text('Nenhum registro neste período.'),
       for(final row in report.rows.take(10))ListTile(contentPadding:EdgeInsets.zero,title:Text(row.title),subtitle:Text([displayDay(row.day),row.kind,if(row.cents!=null)money(row.cents!)].join(' · '))),
       if(report.rows.length>10)Text('Mostrando 10 de ${report.rows.length}; a exportação inclui todos os registros do período.'),
-    ])))));
+    ]))));
   });
 }
 
