@@ -49,7 +49,8 @@ final class ReportFiles {
         canvas.save(); canvas.translate(M,y); block.draw(canvas); canvas.restore();
     }
     private static byte[] build(String title,String subtitle,List<String> rows) throws Exception {
-        try(PdfDocument pdf=new PdfDocument(); ByteArrayOutputStream out=new ByteArrayOutputStream()) {
+        PdfDocument pdf=new PdfDocument();
+        try(ByteArrayOutputStream out=new ByteArrayOutputStream()) {
             TextPaint body=paint(11,false), heading=paint(17,true), footer=paint(10,false);
             StaticLayout head=layout(title,heading), sub=layout(subtitle,body);
             int top=M+head.getHeight()+sub.getHeight()+20;
@@ -77,6 +78,6 @@ final class ReportFiles {
             pdf.writeTo(out);
             if(out.size()>16*1024*1024)throw new IOException("Size");
             return out.toByteArray();
-        }
+        } finally { pdf.close(); }
     }
 }

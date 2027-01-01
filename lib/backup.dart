@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:convert';
+import 'dart:typed_data' show BytesBuilder;
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'garage.dart';

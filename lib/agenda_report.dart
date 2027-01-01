@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'care.dart';
 import 'expenses.dart';
 import 'garage.dart';
 
@@ -39,7 +38,7 @@ class VehicleReport {
   final Vehicle vehicle;
   final String period;
   final List<ReportRow> rows;
-  int get totalCents=>rows.fold(0,(sum,row)=>sum+(row.cents??0));
+  int get totalCents=>rows.fold<int>(0,(sum,row)=>sum+(row.cents??0));
   static List<ReportRow> _rows(GarageSnapshot s,String id,String period) {
     bool include(String day)=>day.startsWith(period);
     final rows=<ReportRow>[
@@ -68,7 +67,8 @@ class VehicleReport {
   String csv() {
     final out=StringBuffer('\uFEFFData;Tipo;Título;Detalhe;Gasto (R\$)\r\n');
     for(final row in rows) {
-      out.writeln([row.day,row.kind,row.title,row.detail,row.cents==null?'':decimalUnits(row.cents!,2)].map(csvCell).join(';'));
+      out.write([row.day,row.kind,row.title,row.detail,row.cents==null?'':decimalUnits(row.cents!,2)].map(csvCell).join(';'));
+      out.write('\r\n');
     }
     return out.toString();
   }

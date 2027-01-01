@@ -4,7 +4,6 @@ import 'package:file_picker/file_picker.dart';
 import 'agenda_report.dart';
 import 'care.dart';
 import 'care_ui.dart';
-import 'expenses.dart';
 import 'expenses_ui.dart' show months, displayDay, money;
 import 'garage.dart';
 import 'records_ui.dart';
@@ -79,6 +78,7 @@ class _AgendaPageState extends State<AgendaPage> {
     final offset=month.weekday%7,days=DateTime(month.year,month.month+1,0).day;
     final visible=selected==null?dated:dated.where((e)=>e.day==selected).toList();
     final theme=Theme.of(context),colors=theme.colorScheme;
+    final compact=MediaQuery.sizeOf(context).width<368 || MediaQuery.textScalerOf(context).scale(14)>21;
     return Scaffold(appBar:AppBar(title:const Text('Calendário')),body:SafeArea(child:ListView(padding:const EdgeInsets.all(16),children:[
       Text(v?.name??'Documentos pessoais',style:theme.textTheme.titleMedium),
       Row(children:[
@@ -87,6 +87,7 @@ class _AgendaPageState extends State<AgendaPage> {
         IconButton(tooltip:'Próximo mês',onPressed:month.year==2200&&month.month==12?null:()=>change(1),icon:const Icon(Icons.chevron_right)),
       ]),
       TextButton(onPressed:(){setState((){month=DateTime(now.year,now.month);selected=null;});},child:const Text('Mês atual')),
+      if (compact) const Text('Lista mensal em formato acessível.') else ...[
       Row(children:[for(final d in ['D','S','T','Q','Q','S','S'])Expanded(child:Text(d,textAlign:TextAlign.center))]),
       const SizedBox(height:4),
       for(var week=0;week<(offset+days+6)~/7;week++)
@@ -108,6 +109,7 @@ class _AgendaPageState extends State<AgendaPage> {
                     ]))));
             })),
         ]),
+      ],
       const Divider(),
       Text(selected==null?'Vencimentos do mês':'Dia ${displayDay(selected!)}',style:theme.textTheme.titleLarge),
       if(selected!=null) TextButton(onPressed:()=>setState(()=>selected=null),child:const Text('Mostrar mês inteiro')),
@@ -184,7 +186,7 @@ class _ReportsPageState extends State<ReportsPage> {
       const Divider(),
       Text('Prévia',style:Theme.of(context).textTheme.titleLarge),
       if(report.rows.isEmpty)const Text('Nenhum registro neste período.'),
-      for(final row in report.rows.take(10))ListTile(contentPadding:EdgeInsets.zero,title:Text(row.title),subtitle:Text('${displayDay(row.day)} · ${row.kind}'),trailing:row.cents==null?null:Text(money(row.cents!))),
+      for(final row in report.rows.take(10))ListTile(contentPadding:EdgeInsets.zero,title:Text(row.title),subtitle:Text([displayDay(row.day),row.kind,if(row.cents!=null)money(row.cents!)].join(' · '))),
       if(report.rows.length>10)Text('Mostrando 10 de ${report.rows.length}; a exportação inclui todos os registros do período.'),
     ])))));
   });

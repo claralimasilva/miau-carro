@@ -305,16 +305,24 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     if (_disposed || !_foreground) return;
     if (garage.snapshot?.encode()!=local.encode() || garage.busy) return;
     var next=revision;
+    // Commit received changes locally before sending. A failed local write
+    // must never publish a merge that this device cannot persist.
+    final changedLocal=!sameScope(here,combined);
+    if (changedLocal) {
+      await garage.restoreSnapshot(merged,local.encode());
+    }
+    final expected=changedLocal?merged.encode():local.encode();
+    if (_disposed || !_foreground || garage.busy || garage.snapshot?.encode()!=expected) return;
     if (!sameScope(remote,combined)) {
       await cloud.publish(id,revision,combined); next++;
     }
-    if (!sameScope(here,combined)) {
-      await garage.restoreSnapshot(merged,local.encode());
-    } else if (garage.snapshot?.encode()!=local.encode()) {
-      // The user edited during network I/O. Keep the old baseline and retry.
+    if (garage.snapshot?.encode()!=expected || garage.busy) {
+      _tickPending=true;
       return;
     }
-    await remember(id,next,combined);
+    if (next!=baseline.revision || changedLocal) {
+      await remember(id,next,combined);
+    }
     if (next!=baseline.revision || !sameScope(here,combined)) cloudRevision++;
     shareStatus[id]='Sincronizado';
   }

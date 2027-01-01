@@ -38,10 +38,17 @@ class CarroCloud {
 
   Future<dynamic> _send(String method,String path,{Map<String,String>? query,
     Object? body,String? token,String? prefer,bool form=false}) async {
+    HttpClientRequest? request;
+    bool expired=false;
     try {
       return await (() async {
         final uri=Uri.parse('$origin$path').replace(queryParameters:query);
         final req=await _http.openUrl(method,uri);
+        request=req;
+        if (expired) {
+          req.abort();
+          throw const CloudFailure('Tempo limite de conexão.');
+        }
         req.followRedirects=false;
         req.headers.set('apikey',publicKey);
         req.headers.set('Content-Type',form?'application/x-www-form-urlencoded':'application/json');
@@ -52,6 +59,7 @@ class CarroCloud {
         final out=BytesBuilder(copy:false);
         await for (final part in response) {
           if (out.length+part.length>10*1024*1024) {
+            req.abort();
             throw const CloudFailure('Resposta maior que o limite.');
           }
           out.add(part);
@@ -73,7 +81,11 @@ class CarroCloud {
           },code:code);
         }
         return out.length==0?null:jsonDecode(utf8.decode(out.takeBytes()));
-      })().timeout(const Duration(seconds:45));
+      })().timeout(const Duration(seconds:45),onTimeout:() {
+        expired=true;
+        request?.abort();
+        throw const CloudFailure('Tempo limite de conexão. Os dados locais foram mantidos.');
+      });
     } on CloudFailure { rethrow; }
     catch (_) { throw const CloudFailure('Falha de conexão ou resposta inválida. Os dados locais foram mantidos.'); }
   }
