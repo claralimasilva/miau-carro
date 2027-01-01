@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 import 'care.dart';
 import 'garage.dart';
+import 'reminders.dart';
 
 String _date(String value) {
   final d = parseCivilDay(value);
@@ -104,6 +105,24 @@ class _CarePanelState extends State<CarePanel> {
     }
   }
 
+  Future<void> snooze(CareTask task) async {
+    if (opening || g.busy) return;
+    opening = true;
+    try {
+      final days = await showDialog<int>(context: context, builder: (ctx) => SimpleDialog(
+        title: const Text('Adiar aviso (sem registrar realização)'),
+        children: [for (final n in [1, 3, 7]) SimpleDialogOption(
+          onPressed: () => Navigator.pop(ctx, n), child: Text(n == 1 ? 'Até amanhã' : 'Por $n dias')),
+          SimpleDialogOption(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+        ],
+      ));
+      if (!mounted || days == null) return;
+      await g.snoozeCare(task.id, task.revision, days);
+    } catch (_) {
+      if (mounted) setState(() => error = 'Não foi possível adiar. Os dados foram preservados.');
+    } finally { opening = false; }
+  }
+
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
@@ -144,12 +163,15 @@ class _CarePanelState extends State<CarePanel> {
                 onSelected: (action) {
                   if (action == 'edit') {
                     open(CareForm(garage: g, vehicle: vehicle, task: task));
+                  } else if (action == 'snooze') {
+                    snooze(task);
                   } else {
                     archive(task);
                   }
                 },
                 itemBuilder: (_) => const [
                   PopupMenuItem(value: 'edit', child: Text('Editar lembrete')),
+                  PopupMenuItem(value: 'snooze', child: Text('Adiar aviso')),
                   PopupMenuItem(value: 'archive', child: Text('Arquivar lembrete')),
                 ],
               ),
@@ -158,6 +180,7 @@ class _CarePanelState extends State<CarePanel> {
               color: status == CareStatus.due ? Theme.of(context).colorScheme.error : null,
               fontWeight: status == CareStatus.due ? FontWeight.bold : FontWeight.normal,
             )),
+            if (task.isSnoozed(now)) Text('Aviso adiado até ${_date(task.snoozedUntilDay!)}'),
             if (task.dueDay != null) Text('Vencimento: ${_date(task.dueDay!)}'),
             if (task.dueKm != null) Text('Vencimento: ${task.dueKm} km'),
             if (task.dueKm != null && vehicle.odometer == null)
@@ -187,7 +210,8 @@ class _CareFormState extends State<CareForm> {
   final form = GlobalKey<FormState>();
   late final TextEditingController title, days, km, firstKm;
   late final String id;
-  late String firstDay;
+  late String firstDay, category;
+  late int leadDays, reminderMinute;
   bool saving = false;
   String? error;
 
@@ -201,6 +225,9 @@ class _CareFormState extends State<CareForm> {
     km = TextEditingController(text: t?.intervalKm?.toString());
     firstKm = TextEditingController(text: t?.dueKm?.toString());
     firstDay = t?.dueDay ?? civilDay(DateTime.now());
+    category = t?.category ?? 'check';
+    leadDays = t?.leadDays ?? 3;
+    reminderMinute = t?.reminderMinute ?? 480;
   }
 
   @override
@@ -226,6 +253,8 @@ class _CareFormState extends State<CareForm> {
   void preset(String label, int? interval) {
     setState(() {
       title.text = label;
+      category = interval == null ? 'review' : 'check';
+      km.clear(); firstKm.clear();
       days.text = interval?.toString() ?? '';
       firstDay = civilDay(DateTime.now());
     });
@@ -262,10 +291,12 @@ class _CareFormState extends State<CareForm> {
         id: id, vehicleId: widget.vehicle.id, title: title.text.trim(),
         intervalDays: d, dueDay: d == null ? null : firstDay,
         intervalKm: k, dueKm: due, revision: (widget.task?.revision ?? -1) + 1,
+        category: category, leadDays: leadDays, reminderMinute: reminderMinute,
       ), expectedRevision: widget.task?.revision);
       if (!mounted) return;
       setState(() => saving = false);
       Navigator.of(context).pop();
+      await ReminderBridge.refresh();
     } catch (_) {
       if (mounted) setState(() { saving = false; error = 'Não foi possível salvar. Seus campos foram mantidos.'; });
     }
@@ -293,6 +324,11 @@ class _CareFormState extends State<CareForm> {
         decoration: const InputDecoration(labelText: 'Nome do cuidado', border: OutlineInputBorder()),
         validator: (s) => (s ?? '').trim().isEmpty ? 'Informe um nome' : null),
       const SizedBox(height: 12),
+      DropdownButtonFormField<String>(initialValue: category, isExpanded: true,
+        decoration: const InputDecoration(labelText: 'Categoria', border: OutlineInputBorder()),
+        items: const [DropdownMenuItem(value: 'check', child: Text('Verificação')), DropdownMenuItem(value: 'review', child: Text('Revisão'))],
+        onChanged: saving ? null : (v) { if (v != null) setState(() => category = v); }),
+      const SizedBox(height: 16),
       Text('Por tempo', style: Theme.of(context).textTheme.titleMedium),
       const SizedBox(height: 8),
       numeric(days, 'Repetir a cada quantos dias (opcional)', 36500),
@@ -307,6 +343,19 @@ class _CareFormState extends State<CareForm> {
       numeric(firstKm, 'Km do próximo vencimento (opcional)', 19999998, allowZero: true),
       const Text('Quando ambos estiverem ativos, o primeiro limite atingido gera a pendência. O aplicativo não mede a quilometragem automaticamente.'),
       const SizedBox(height: 12),
+      Text('Avisos', style: Theme.of(context).textTheme.titleMedium),
+      const SizedBox(height: 8),
+      DropdownButtonFormField<int>(initialValue: leadDays, isExpanded: true,
+        decoration: const InputDecoration(labelText: 'Antecedência em dias', border: OutlineInputBorder()),
+        items: [for (final d in [0, 1, 3, 7, 14, 30]) DropdownMenuItem(value: d, child: Text(d == 0 ? 'No vencimento' : '$d dias'))],
+        onChanged: saving ? null : (v) { if (v != null) setState(() => leadDays = v); }),
+      const SizedBox(height: 8),
+      OutlinedButton(onPressed: saving ? null : () async {
+        final chosen = await showTimePicker(context: context,
+          initialTime: TimeOfDay(hour: reminderMinute ~/ 60, minute: reminderMinute % 60));
+        if (mounted && chosen != null) setState(() => reminderMinute = chosen.hour * 60 + chosen.minute);
+      }, child: Text('Horário: ${(reminderMinute ~/ 60).toString().padLeft(2, '0')}:${(reminderMinute % 60).toString().padLeft(2, '0')}')),
+      const Text('Avisos por km usam a última leitura registrada. O Android pode atrasar a entrega.'),
       if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
       const SizedBox(height: 8),
       FilledButton(onPressed: saving ? null : save, child: Text(saving ? 'Salvando…' : 'Salvar lembrete')),

@@ -5,6 +5,9 @@ import 'package:miau_sdk/miau_sdk.dart';
 import 'package:uuid/uuid.dart';
 import 'garage.dart';
 import 'care_ui.dart';
+import 'reminders.dart';
+import 'app_update.dart';
+import 'dart:async';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,7 +32,7 @@ class _MiauCarroState extends State<MiauCarro> {
     locale: const Locale('pt', 'BR'), supportedLocales: const [Locale('pt', 'BR')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     theme: miauTheme(Brightness.light), darkTheme: miauTheme(Brightness.dark),
-    home: GarageScreen(garage: garage),
+    home: UpdateNotice(child: GarageScreen(garage: garage)),
   );
 }
 
@@ -41,12 +44,54 @@ class GarageScreen extends StatefulWidget {
 }
 class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver {
   @override
-  void initState() { super.initState(); WidgetsBinding.instance.addObserver(this); }
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    g.addListener(onGarageChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) unawaited(handleReminder()); });
+  }
+  GarageSnapshot? _lastSnapshot;
+  void onGarageChanged() {
+    if (!g.busy && !g.loadFailed && g.snapshot != null && !identical(_lastSnapshot, g.snapshot)) {
+      _lastSnapshot = g.snapshot;
+      unawaited(ReminderBridge.refresh());
+      unawaited(handleReminder());
+    }
+  }
+  bool _routingReminder = false;
+  Future<void> handleReminder() async {
+    if (_routingReminder || opening || g.busy || g.snapshot == null || !mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    _routingReminder = true;
+    try {
+      final dest = await ReminderBridge.takeDestination();
+      if (!mounted || dest == null || g.busy || g.snapshot == null) return;
+      final vehicleId = dest['vehicleId'];
+      if (!g.snapshot!.vehicles.any((v) => v.id == vehicleId)) return;
+      if (g.snapshot!.activeId != vehicleId) await g.select(vehicleId as String);
+      if (!mounted) return;
+      final v = g.snapshot!.active!;
+      if (dest['taskId'] == 'odometer') {
+        setState(() => tab = 0);
+        await mileage(v);
+        return;
+      }
+      setState(() => tab = 2);
+      final match = g.snapshot!.careTasks.where((t) => t.vehicleId == v.id &&
+        t.id == dest['taskId'] && t.revision == dest['revision'] && !t.archived && !t.isSnoozed(DateTime.now()));
+      if (match.isNotEmpty && ModalRoute.of(context)?.isCurrent == true) {
+        opening = true;
+        try { await Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => CareCompletion(garage: g, vehicle: v, task: match.first))); }
+        finally { opening = false; }
+      }
+    } catch (_) { /* stale notification is not an action on the garage */ }
+    finally { _routingReminder = false; }
+  }
   @override
-  void dispose() { WidgetsBinding.instance.removeObserver(this); super.dispose(); }
+  void dispose() { g.removeListener(onGarageChanged); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && mounted) setState(() {});
+    if (state == AppLifecycleState.resumed && mounted) { setState(() {}); unawaited(ReminderBridge.refresh()); unawaited(handleReminder()); }
   }
   int tab = 0;
   bool opening = false;
@@ -136,6 +181,7 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
             const Text('Cadastre um veículo para criar cuidados.'), const SizedBox(height: 12),
             FilledButton(onPressed: g.busy ? null : () => edit(), child: const Text('Cadastrar veículo')),
           ]) : CarePanel(key: ValueKey(active.id), garage: g, vehicle: active)) : ListView(key: const PageStorageKey('ajustes'), padding: const EdgeInsets.all(16), children: const [
+            ReminderSettings(), UpdateSettings(),
             ListTile(title: Text('Armazenamento local'), subtitle: Text('Sem login, sincronização ou envio de dados nesta versão.')),
             ListTile(title: Text('Sobre'), subtitle: Text('Miau Carro 0.2.0 · Batch 2 (em desenvolvimento)\nDesenvolvido por: Clara Cavalcante')),
           ])),

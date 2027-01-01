@@ -24,9 +24,15 @@ class CareTask {
     this.dueKm,
     this.revision = 0,
     this.archived = false,
+    this.category = 'check',
+    this.leadDays = 3,
+    this.reminderMinute = 480,
+    this.snoozedUntilDay,
   }) {
     if (id.isEmpty || vehicleId.isEmpty || title.trim().isEmpty ||
         title.length > 100 || revision < 0 ||
+        !['check', 'review'].contains(category) || leadDays < 0 || leadDays > 30 ||
+        reminderMinute < 0 || reminderMinute > 1439 ||
         (intervalDays == null && intervalKm == null) ||
         ((intervalDays == null) != (dueDay == null)) ||
         ((intervalKm == null) != (dueKm == null)) ||
@@ -36,6 +42,7 @@ class CareTask {
       throw const FormatException('Lembrete inválido');
     }
     if (dueDay != null) parseCivilDay(dueDay!);
+    if (snoozedUntilDay != null) parseCivilDay(snoozedUntilDay!);
   }
 
   final String id, vehicleId, title;
@@ -43,6 +50,21 @@ class CareTask {
   final String? dueDay;
   final int revision;
   final bool archived;
+  final String category;
+  final int leadDays, reminderMinute;
+  final String? snoozedUntilDay;
+
+  bool isSnoozed(DateTime today) => snoozedUntilDay != null &&
+      civilDay(today).compareTo(snoozedUntilDay!) < 0;
+
+  CareTask snooze(DateTime localToday, int days) {
+    if (archived || days < 1 || days > 30) throw StateError('Adiamento inválido');
+    return CareTask(id: id, vehicleId: vehicleId, title: title,
+      intervalDays: intervalDays, intervalKm: intervalKm, dueDay: dueDay, dueKm: dueKm,
+      revision: revision + 1, category: category, leadDays: leadDays,
+      reminderMinute: reminderMinute, snoozedUntilDay: civilDay(
+        parseCivilDay(civilDay(localToday)).add(Duration(days: days))));
+  }
 
   CareStatus status(DateTime localToday, int? odometer) {
     if (archived) return CareStatus.archived;
@@ -50,7 +72,7 @@ class CareTask {
     final days = dueDay == null ? null : parseCivilDay(dueDay!).difference(today).inDays;
     final km = dueKm == null || odometer == null ? null : dueKm! - odometer;
     if ((days != null && days <= 0) || (km != null && km <= 0)) return CareStatus.due;
-    if ((days != null && days <= 3) || (km != null && km <= 300)) return CareStatus.upcoming;
+    if ((days != null && days <= leadDays) || (km != null && km <= 300)) return CareStatus.upcoming;
     if (dueKm != null && odometer == null) return CareStatus.mileageUnknown;
     return CareStatus.scheduled;
   }
@@ -62,6 +84,7 @@ class CareTask {
     return CareTask(
       id: id, vehicleId: vehicleId, title: title, revision: revision + 1,
       intervalDays: intervalDays, intervalKm: intervalKm,
+      category: category, leadDays: leadDays, reminderMinute: reminderMinute,
       dueDay: intervalDays == null ? null : civilDay(
         parseCivilDay(civilDay(localToday)).add(Duration(days: intervalDays!))),
       dueKm: intervalKm == null ? null : odometer! + intervalKm!,
@@ -71,13 +94,16 @@ class CareTask {
   CareTask archive() => CareTask(
     id: id, vehicleId: vehicleId, title: title, intervalDays: intervalDays,
     intervalKm: intervalKm, dueDay: dueDay, dueKm: dueKm,
-    revision: revision + 1, archived: true,
+    revision: revision + 1, archived: true, category: category,
+    leadDays: leadDays, reminderMinute: reminderMinute,
   );
 
   Map<String, Object?> toJson() => {
     'id': id, 'vehicleId': vehicleId, 'title': title,
     'intervalDays': intervalDays, 'intervalKm': intervalKm,
     'dueDay': dueDay, 'dueKm': dueKm, 'revision': revision, 'archived': archived,
+    'category': category, 'leadDays': leadDays, 'reminderMinute': reminderMinute,
+    'snoozedUntilDay': snoozedUntilDay,
   };
 
   factory CareTask.fromJson(Map<String, dynamic> j) => CareTask(
@@ -86,6 +112,9 @@ class CareTask {
     intervalKm: j['intervalKm'] as int?, dueDay: j['dueDay'] as String?,
     dueKm: j['dueKm'] as int?, revision: j['revision'] as int,
     archived: j['archived'] as bool,
+    category: j['category'] as String? ?? 'check', leadDays: j['leadDays'] as int? ?? 3,
+    reminderMinute: j['reminderMinute'] as int? ?? 480,
+    snoozedUntilDay: j['snoozedUntilDay'] as String?,
   );
 }
 

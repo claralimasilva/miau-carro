@@ -211,6 +211,13 @@ class GarageController extends ChangeNotifier {
     return _withCare(s, s.careTasks.map((t) => t.id == id ? task.archive() : t).toList(), s.careHistory);
   });
 
+  Future<void> snoozeCare(String id, int expectedRevision, int days, {DateTime? now}) => _change((s) {
+    final task = s.careTasks.firstWhere((t) => t.id == id);
+    if (task.revision != expectedRevision || task.archived) throw StateError('Lembrete alterado');
+    final next = task.snooze((now ?? DateTime.now()).toLocal(), days);
+    return _withCare(s, s.careTasks.map((t) => t.id == id ? next : t).toList(), s.careHistory);
+  });
+
   Future<void> completeCare(String id, int expectedRevision, {DateTime? now, String note = ''}) => _change((s) {
     final task = s.careTasks.firstWhere((t) => t.id == id);
     if (task.archived || task.revision != expectedRevision) {
