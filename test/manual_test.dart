@@ -78,8 +78,10 @@ void main(){
     await tester.pumpAndSettle();
     final tile=find.text('Fiat Grand Siena · 2014');
     await tester.scrollUntilVisible(tile,150);
-    await tester.tap(tile);await tester.pumpAndSettle();
+    await tester.tap(tile);await tester.pump();
+    await tester.pump(const Duration(milliseconds:400));
     expect(find.text('Abrir outra edição?'),findsOneWidget);
+    expect(find.byType(LinearProgressIndicator),findsNothing);
     await tester.tap(find.text('Cancelar'));await tester.pumpAndSettle();
     expect(downloads,0);
     expect((await store.read()).records,isEmpty);

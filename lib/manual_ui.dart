@@ -220,7 +220,6 @@ class _ManualPageState extends State<ManualPage> {
         ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.health_and_safety_outlined),
           title: const Text('Checklist de emergência'), subtitle: const Text('Preparação, assistência e sinalização'),
           onTap: disabled ? null : () => emergency(vehicle)),
-        if (busy && !downloading) const LinearProgressIndicator(),
       ])),
     ));
   });
