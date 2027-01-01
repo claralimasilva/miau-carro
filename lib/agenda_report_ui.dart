@@ -71,7 +71,7 @@ class _AgendaPageState extends State<AgendaPage> {
     for(final item in s.vehicles){if(item.id==widget.vehicleId){v=item;break;}}
     final rows=agendaEntries(s,v?.id);
     final dated=rows.where((e)=>e.day?.startsWith(prefix)==true).toList();
-    final earlier=rows.where((e)=>e.day!=null && e.day!.compareTo(prefix+'-01')<0 && e.day!.compareTo(today)<0).toList();
+    final earlier=rows.where((e)=>e.day!=null && e.day!.compareTo('$prefix-01')<0 && e.day!.compareTo(today)<0).toList();
     final mileage=rows.where((e)=>e.day==null && e.km!=null).toList();
     final counts=<String,int>{};
     for(final row in dated){counts.update(row.day!, (n)=>n+1,ifAbsent:()=>1);}

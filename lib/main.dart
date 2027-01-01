@@ -323,6 +323,7 @@ class _VehicleFormState extends State<VehicleForm> {
   late final TextEditingController make, model, nickname, year, transmission, km;
   late final String id;
   late String kind;
+  bool addBasics = true;
   bool saving = false;
   String? error;
   @override void initState() { super.initState(); final v = widget.vehicle;
@@ -339,7 +340,7 @@ class _VehicleFormState extends State<VehicleForm> {
       final odometer = v != null ? v.odometer : int.tryParse(km.text);
       await widget.garage.save(Vehicle(id: id, kind: kind, make: make.text.trim(), model: model.text.trim(),
         nickname: nickname.text.trim(), year: int.tryParse(year.text), transmission: transmission.text.trim(),
-        odometer: odometer, odometerAt: v?.odometerAt ?? (odometer == null ? null : DateTime.now().toUtc())), editing: v != null, expected: v);
+        odometer: odometer, odometerAt: v?.odometerAt ?? (odometer == null ? null : DateTime.now().toUtc())), editing: v != null, expected: v, addBasicCare: v == null && addBasics);
       if (!mounted) return;
       setState(() => saving = false);
       Navigator.of(context).pop();
@@ -358,7 +359,12 @@ class _VehicleFormState extends State<VehicleForm> {
       const SizedBox(height: 12), field(make, 'Marca', required: true), field(model, 'Modelo', required: true),
       field(year, 'Ano (opcional)', numeric: true, limit: 4, validator: (s) { if (s == null || s.isEmpty) return null; final y = int.tryParse(s); return y == null || y < 1886 || y > DateTime.now().year + 1 ? 'Ano inválido' : null; }),
       field(nickname, 'Apelido (opcional)'), field(transmission, 'Câmbio (opcional)'),
-      if (widget.vehicle == null) field(km, 'Quilometragem em km (opcional)', numeric: true, limit: 7),
+      if (widget.vehicle == null) ...[
+        field(km, 'Quilometragem em km (opcional)', numeric: true, limit: 7),
+        CheckboxListTile(contentPadding:EdgeInsets.zero,value:addBasics,onChanged:saving?null:(v)=>setState(()=>addBasics=v??false),
+          title:const Text('Adicionar cuidados básicos automaticamente'),
+          subtitle:const Text('Verificações de pneus, óleo e arrefecimento (se equipado), luzes, freios e painel. Rotina ajustável, não substitui o manual.')),
+      ],
       if (error != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
       FilledButton(onPressed: saving ? null : save, child: Text(saving ? 'Salvando…' : 'Salvar veículo')),
     ])))));

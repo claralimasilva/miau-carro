@@ -169,8 +169,10 @@ class GarageController extends ChangeNotifier {
     busy = true; _emit();
     try {
       final next = transform(snapshot!);
-      await storage.write(next);
-      snapshot = next;
+      if (!identical(next,snapshot)) {
+        await storage.write(next);
+        snapshot = next;
+      }
     } finally { busy = false; _emit(); }
   }
   /// Explicit full restore, guarded against local changes while a preview was open.
@@ -181,7 +183,7 @@ class GarageController extends ChangeNotifier {
 
   Future<void> welcome() => _change((s) => GarageSnapshot(vehicles: s.vehicles,
     activeId: s.activeId, welcomed: true, careTasks: s.careTasks, careHistory: s.careHistory, expenses: s.expenses, records: s.records));
-  Future<void> save(Vehicle v, {required bool editing, Vehicle? expected}) => _change((s) {
+  Future<void> save(Vehicle v, {required bool editing, Vehicle? expected, bool addBasicCare = false, DateTime? now}) => _change((s) {
     final index = s.vehicles.indexWhere((item) => item.id == v.id);
     if (editing != (index >= 0)) throw StateError('Identidade inválida');
     final items = [...s.vehicles];
@@ -197,7 +199,14 @@ class GarageController extends ChangeNotifier {
         year: v.year, nickname: v.nickname, transmission: v.transmission,
         odometer: current.odometer, odometerAt: current.odometerAt);
     } else { items.add(v); }
-    return GarageSnapshot(vehicles: items, activeId: s.activeId ?? v.id, welcomed: true, careTasks: s.careTasks, careHistory: s.careHistory, expenses: s.expenses, records: s.records);
+    final basics = !editing && addBasicCare ? starterCareTasks(v.id,v.kind,s.careTasks,now??DateTime.now()) : const <CareTask>[];
+    return GarageSnapshot(vehicles: items, activeId: s.activeId ?? v.id, welcomed: true, careTasks: [...s.careTasks,...basics], careHistory: s.careHistory, expenses: s.expenses, records: s.records);
+  });
+  Future<void> addBasicCare(String id,Set<String> selected,{DateTime? now}) => _change((s) {
+    final v=s.vehicles.firstWhere((v)=>v.id==id);
+    final added=starterCareTasks(id,v.kind,s.careTasks,now??DateTime.now(),selected:selected);
+    if (added.isEmpty) return s;
+    return _withCare(s,[...s.careTasks,...added],s.careHistory);
   });
   Future<void> select(String id) => _change((s) => GarageSnapshot(
     vehicles: s.vehicles, activeId: id, welcomed: s.welcomed, careTasks: s.careTasks, careHistory: s.careHistory, expenses: s.expenses, records: s.records));
