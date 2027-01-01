@@ -14,6 +14,7 @@ import org.json.JSONObject;
 
 public final class MainActivity extends FlutterActivity {
     private MethodChannel reminders;
+    private RecordFiles recordFiles;
     private String destination;
     @Override protected void onCreate(android.os.Bundle state) {
         super.onCreate(state);
@@ -69,6 +70,11 @@ public final class MainActivity extends FlutterActivity {
             }
         });
         new ApkUpdater(this, engine.getDartExecutor().getBinaryMessenger());
+        recordFiles = new RecordFiles(this, engine.getDartExecutor().getBinaryMessenger());
+    }
+    @Override public void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (recordFiles != null) recordFiles.result(requestCode, resultCode, data);
     }
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
