@@ -199,15 +199,24 @@ class _CloudPageState extends State<CloudPage> {
   }
   String? _visibleUser;
   bool _needsRefresh=true;
+  int _visibleRevision=-1;
   void _changed() {
     if (!mounted) return;
+    if (_visibleRevision!=automation.cloudRevision) {
+      _visibleRevision=automation.cloudRevision;
+      _needsRefresh=true;
+    }
     if (_visibleUser!=cloud.userId) {
       _visibleUser=cloud.userId; backups=[]; shared=[]; _needsRefresh=true;
     }
     setState(() {});
     if (!busy && cloud.userId!=null && _needsRefresh) {
       _needsRefresh=false;
-      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted && !busy) run(refresh); });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (busy) { _needsRefresh=true; return; }
+        run(refresh);
+      });
     }
   }
   @override void dispose() {
@@ -227,7 +236,7 @@ class _CloudPageState extends State<CloudPage> {
     if (cloud.userId == null) return;
     final b = await cloud.backups(), s = await cloud.garages();
     for (final row in s) { validateShared(row['payload'], row['vehicle_id'] as String); }
-    if (mounted) setState(() { _visibleUser=cloud.userId; _needsRefresh=false; backups = b; shared = s; });
+    if (mounted) setState(() { _visibleUser=cloud.userId; _visibleRevision=automation.cloudRevision; _needsRefresh=false; backups = b; shared = s; });
   }
   Future<void> login() => run(() async {
     if (email.text.trim().isEmpty || password.text.isEmpty) throw const CloudFailure('Informe e-mail e senha da Conta Miau.');

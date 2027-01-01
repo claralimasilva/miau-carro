@@ -83,6 +83,8 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
   static const oauthChannel=MethodChannel('br.com.miau.carro/oauth');
   bool busy=false, _disposed=false, _foreground=true, _started=false;
   bool automaticBackup=false;
+  bool _tickPending=false;
+  int cloudRevision=0;
   Set<String> automaticShares={};
   Map<String,String> shareStatus={};
   String? status;
@@ -144,6 +146,7 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
   }
   void schedule({bool immediate=false}) {
     if (!_started || _disposed || !_foreground) return;
+    if (busy) { _tickPending=true; return; }
     _debounce?.cancel();
     _debounce=Timer(immediate?Duration.zero:const Duration(seconds:5),()=>unawaited(tick()));
   }
@@ -159,7 +162,13 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     if (busy || _disposed) throw const CloudFailure('Sincronização em andamento. Tente novamente.');
     busy=true; _emit();
     try { await action(); await _readConfig(); }
-    finally { busy=false; _emit(); }
+    finally {
+      busy=false; _emit();
+      if (_tickPending && _foreground && !_disposed) {
+        _tickPending=false;
+        schedule(immediate:true);
+      }
+    }
   }
   Future<void> ensureLoaded() async {
     await cloud.load();
@@ -184,6 +193,7 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
       await cloud.storage.delete(key:_key('auto_backup'));
       await cloud.storage.delete(key:_key('auto_shares'));
       await cloud.storage.delete(key:_key('last_backup'));
+      await cloud.storage.delete(key:_key('pending_backup'));
       await cloud.storage.write(key:'miau_carro_auto_owner',value:cloud.userId!);
       automaticBackup=false; automaticShares={};
     }
@@ -193,12 +203,14 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     final key=_key('auto_backup');
     if (password==null) {
       await cloud.storage.delete(key:key);
+      await cloud.storage.delete(key:_key('pending_backup'));
       automaticBackup=false;
     } else {
       // Explicit opt-in; the password stays in Android Keystore-backed storage.
       await cloud.storage.write(key:key,value:password);
       automaticBackup=true;
       await cloud.storage.delete(key:_key('last_backup'));
+      await cloud.storage.delete(key:_key('pending_backup'));
     }
     _emit();
   }
@@ -230,6 +242,7 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
       await cloud.storage.delete(key:_key('auto_backup'));
       await cloud.storage.delete(key:_key('auto_shares'));
       await cloud.storage.delete(key:_key('last_backup'));
+      await cloud.storage.delete(key:_key('pending_backup'));
     }
     automaticBackup=false; automaticShares={}; shareStatus={}; _emit();
   }
@@ -256,8 +269,15 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     }
     final bytes=await codec.encode(snapshot,secret,limit:BackupSize.cloudLimit);
     if (_disposed || !_foreground) return;
-    await cloud.uploadBackup(const Uuid().v4(),bytes);
+    // Reuse the persisted id when a server commit succeeded but its response was lost.
+    final pendingRaw=await cloud.storage.read(key:_key('pending_backup'));
+    final pending=pendingRaw==null?null:jsonDecode(pendingRaw) as Map<String,dynamic>;
+    final id=pending?['hash']==hash && pending?['id'] is String ? pending!['id'] as String : const Uuid().v4();
+    await cloud.storage.write(key:_key('pending_backup'),value:jsonEncode({'hash':hash,'id':id}));
+    await cloud.uploadBackup(id,bytes);
     await cloud.storage.write(key:_key('last_backup'),value:jsonEncode({'hash':hash,'at':DateTime.now().toUtc().toIso8601String()}));
+    await cloud.storage.delete(key:_key('pending_backup'));
+    cloudRevision++;
     status='Backup automático enviado.';
   }
 
@@ -295,6 +315,7 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     await remember(id,next,combined);
+    if (next!=baseline.revision || !sameScope(here,combined)) cloudRevision++;
     shareStatus[id]='Sincronizado';
   }
   Future<void> resolveConflict(String id,bool preferLocal) async {
@@ -304,7 +325,8 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     await _sync(matching.first,preferLocal:preferLocal);
   }
   Future<void> tick() async {
-    if (!_foreground || busy || _disposed || !CarroCloud.enabled) return;
+    if (!_foreground || _disposed || !CarroCloud.enabled) return;
+    if (busy) { _tickPending=true; return; }
     try {
       await exclusive(() async {
         await ensureLoaded();
@@ -314,6 +336,7 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
           final rows=await cloud.garages();
           final ids=rows.map((r)=>r['id'] as String).toSet();
           for (final id in automaticShares.difference(ids)) {
+            if (shareStatus[id]!='Acesso encerrado ou compartilhamento indisponível. Dados locais mantidos.') cloudRevision++;
             shareStatus[id]='Acesso encerrado ou compartilhamento indisponível. Dados locais mantidos.';
           }
           for (final row in rows.where((r)=>automaticShares.contains(r['id']))) {

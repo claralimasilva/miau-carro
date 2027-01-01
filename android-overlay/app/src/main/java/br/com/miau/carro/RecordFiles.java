@@ -66,7 +66,7 @@ final class RecordFiles {
         if (id.endsWith(".png")) return "image/png";
         return "image/webp";
     }
-    private static String extension(byte[] head, int n) throws IOException {
+    static String extension(byte[] head, int n) throws IOException {
         if (n >= 5 && head[0] == '%' && head[1] == 'P' && head[2] == 'D' && head[3] == 'F' && head[4] == '-') return ".pdf";
         if (n >= 3 && (head[0] & 255) == 255 && (head[1] & 255) == 216 && (head[2] & 255) == 255) return ".jpg";
         if (n >= 8 && (head[0] & 255) == 137 && head[1] == 'P' && head[2] == 'N' && head[3] == 'G' &&

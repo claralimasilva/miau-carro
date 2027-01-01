@@ -126,7 +126,7 @@ final class BackupFiles {
         int n = in.readInt();
         if (n < 1 || n > 4 * 1024 * 1024 || n > in.available()) throw new IOException("JSON size");
         byte[] json = new byte[n]; in.readFully(json);
-        String snapshot = new String(json, StandardCharsets.UTF_8);
+        String snapshot = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(json)).toString();
         Map<String,Integer> refs = references(snapshot);
         int count = in.readInt();
         if (count != refs.size()) throw new IOException("Count");
@@ -136,7 +136,9 @@ final class BackupFiles {
             Integer expected = refs.get(id);
             if (expected == null || expected != length || length > in.available() || files.containsKey(id))
                 throw new IOException("Reference");
-            byte[] contents = new byte[length]; in.readFully(contents); files.put(id, contents);
+            byte[] contents = new byte[length]; in.readFully(contents);
+            if (!id.endsWith(RecordFiles.extension(contents, Math.min(12, length)))) throw new IOException("Attachment type");
+            files.put(id, contents);
         }
         if (in.read() != -1) throw new IOException("Trailing bytes");
         if (restore) {

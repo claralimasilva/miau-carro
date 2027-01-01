@@ -91,12 +91,17 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
     }
   }
   bool _routingReminder = false;
+  Map<String,dynamic>? _pendingReminder;
   Future<void> handleReminder() async {
     if (_routingReminder || opening || g.busy || g.snapshot == null || !mounted || ModalRoute.of(context)?.isCurrent != true) return;
     _routingReminder = true;
     try {
-      final dest = await ReminderBridge.takeDestination();
-      if (!mounted || dest == null || g.busy || g.snapshot == null || ModalRoute.of(context)?.isCurrent != true) return;
+      final incoming = await ReminderBridge.takeDestination();
+      if (!mounted) return;
+      if (incoming != null) _pendingReminder = incoming;
+      final dest = _pendingReminder;
+      if (dest == null || opening || g.busy || g.snapshot == null || ModalRoute.of(context)?.isCurrent != true) return;
+      _pendingReminder = null;
       final vehicleId = dest['vehicleId'];
       final taskId = dest['taskId'];
       if (taskId is String && taskId.startsWith('doc:')) {
@@ -120,7 +125,12 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
       if (dest['taskId'] != 'odometer' && !g.snapshot!.careTasks.any((t) => t.vehicleId == vehicleId && t.id == dest['taskId'] && t.revision == dest['revision'] && !t.archived && !t.isSnoozed(DateTime.now()))) return;
       if (g.snapshot!.activeId != vehicleId) await g.select(vehicleId as String);
       if (!mounted) return;
-      final v = g.snapshot!.active!;
+      if (opening || g.busy || ModalRoute.of(context)?.isCurrent != true) {
+        _pendingReminder ??= dest;
+        return;
+      }
+      final v = g.snapshot?.active;
+      if (v == null || v.id != vehicleId) return;
       if (dest['taskId'] == 'odometer') {
         setState(() => tab = 0);
         await mileage(v);
@@ -136,7 +146,12 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
         finally { opening = false; }
       }
     } catch (_) { /* stale notification is not an action on the garage */ }
-    finally { _routingReminder = false; }
+    finally {
+      _routingReminder = false;
+      if (_pendingReminder != null && mounted && !g.busy && !opening && ModalRoute.of(context)?.isCurrent == true) {
+        WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) unawaited(handleReminder()); });
+      }
+    }
   }
   @override
   void dispose() { _routeObserver.unsubscribe(this); if (ReminderBridge.supported) ReminderBridge.channel.setMethodCallHandler(null); g.removeListener(onGarageChanged); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
@@ -307,7 +322,7 @@ class _VehicleFormState extends State<VehicleForm> {
       final odometer = v != null ? v.odometer : int.tryParse(km.text);
       await widget.garage.save(Vehicle(id: id, kind: kind, make: make.text.trim(), model: model.text.trim(),
         nickname: nickname.text.trim(), year: int.tryParse(year.text), transmission: transmission.text.trim(),
-        odometer: odometer, odometerAt: v?.odometerAt ?? (odometer == null ? null : DateTime.now().toUtc())), editing: v != null);
+        odometer: odometer, odometerAt: v?.odometerAt ?? (odometer == null ? null : DateTime.now().toUtc())), editing: v != null, expected: v);
       if (!mounted) return;
       setState(() => saving = false);
       Navigator.of(context).pop();
@@ -348,7 +363,7 @@ class _MileageFormState extends State<MileageForm> {
     if (saving || !form.currentState!.validate()) return;
     setState(() { saving = true; error = null; });
     try {
-      await widget.garage.updateOdometer(widget.vehicle.id, int.parse(km.text), correction: correction);
+      await widget.garage.updateOdometer(widget.vehicle.id, int.parse(km.text), correction: correction, expected: widget.vehicle);
       if (!mounted) return;
       setState(() => saving = false); Navigator.of(context).pop();
     } catch (_) { if (mounted) setState(() { saving = false; error = 'Não foi possível salvar. Tente novamente.'; }); }
