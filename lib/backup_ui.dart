@@ -147,9 +147,11 @@ class _CloudPageState extends State<CloudPage> {
   List<Map<String,dynamic>> backups = [], shared = [];
   @override void initState() {
     super.initState(); automation.addListener(_changed);
-    if (CarroCloud.enabled) WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !busy) run(() async { await automation.ensureLoaded(); await refresh(); });
-    });
+    if (CarroCloud.enabled) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !busy) run(() async { await automation.ensureLoaded(); await refresh(); });
+      });
+    }
   }
   String? _visibleUser;
   bool _needsRefresh=true;
@@ -209,10 +211,12 @@ class _CloudPageState extends State<CloudPage> {
     final address=email.text.trim();
     await cloud.cancelOAuth();
     await cloud.requestRecovery(address);
-    if (mounted) setState(() {
-      challengeEmail=address; recovery=true;
-      message='Se existir uma conta, siga as instruções recebidas. Se o e-mail trouxer um código, informe-o aqui.';
-    });
+    if (mounted) {
+      setState(() {
+        challengeEmail=address; recovery=true;
+        message='Se existir uma conta, siga as instruções recebidas. Se o e-mail trouxer um código, informe-o aqui.';
+      });
+    }
   });
   Future<void> verifyCode() => run(() async {
     final address=challengeEmail;

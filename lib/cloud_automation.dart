@@ -149,8 +149,11 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
   }
   @override void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground=state==AppLifecycleState.resumed;
-    if (_foreground) schedule(immediate:true);
-    else _debounce?.cancel();
+    if (_foreground) {
+      schedule(immediate:true);
+    } else {
+      _debounce?.cancel();
+    }
   }
   Future<void> exclusive(Future<void> Function() action) async {
     if (busy || _disposed) throw const CloudFailure('Sincronização em andamento. Tente novamente.');
