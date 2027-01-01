@@ -301,7 +301,7 @@ class _ManualSearchPageState extends State<ManualSearchPage> {
         ],
         if(searched!=null) ...[
           const SizedBox(height:8),
-          Text('${hits.length} página(s) com resultado · ${next} de ${total==0?'?':total} páginas examinadas'),
+          Text('${hits.length} página(s) com resultado · $next de ${total==0?'?':total} páginas examinadas'),
           if(!busy && total>0 && next<total) OutlinedButton(onPressed:()=>scan(restart:false),child:const Text('Pesquisar próximas páginas')),
           if(!busy && error==null && total>0 && next==total && hits.isEmpty)
             Text(textPages==0?'Não encontramos texto pesquisável. O PDF pode ser digitalizado; abra o original.':'Nenhuma ocorrência no texto examinado. Tente outro termo.'),

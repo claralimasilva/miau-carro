@@ -5,6 +5,7 @@ import 'backup.dart';
 import 'carro_cloud.dart';
 import 'garage.dart';
 import 'cloud_automation.dart';
+import 'google_mark.dart';
 
 class BackupSettings extends StatelessWidget {
   const BackupSettings({super.key, required this.garage, required this.automation});
@@ -434,10 +435,22 @@ class _CloudPageState extends State<CloudPage> {
             FilledButton(onPressed: busy ? null : login, child: const Text('Entrar')),
             OutlinedButton(onPressed:busy?null:register,child:const Text('Criar Conta Miau')),
             TextButton(onPressed:busy?null:beginRecovery,child:const Text('Esqueci minha senha')),
-            if (CarroCloud.oauthReady) FilledButton.tonal(onPressed:busy?null:()=>run(() async {
-              await automation.openOAuth();
-              if (mounted) setState(()=>message='Conclua o acesso no navegador.');
-            }),child:const Text('Continuar com Google')),
+            if (CarroCloud.oauthReady) FilledButton.tonal(
+              onPressed: busy ? null : () => run(() async {
+                await automation.openOAuth();
+                if (mounted) {
+                  setState(() => message = 'Conclua o acesso no navegador.');
+                }
+              }),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  GoogleMark(size: 20),
+                  SizedBox(width: 8),
+                  Flexible(child: Text('Continuar com Google')),
+                ],
+              ),
+            ),
           ] else ...[
             TextField(controller:code,enabled:!busy,keyboardType:TextInputType.number,
               decoration:const InputDecoration(labelText:'Código recebido por e-mail',border:OutlineInputBorder())),
