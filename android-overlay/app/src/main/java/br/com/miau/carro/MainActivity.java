@@ -14,11 +14,14 @@ import org.json.JSONObject;
 
 public final class MainActivity extends FlutterActivity {
     private MethodChannel reminders;
+    private MethodChannel oauth;
+    private String oauthCallback;
     private RecordFiles recordFiles;
     private String destination;
     @Override protected void onCreate(android.os.Bundle state) {
         super.onCreate(state);
         readDestination(getIntent());
+        readOAuth(getIntent());
     }
     private void readDestination(Intent intent) {
         if (intent != null && intent.hasExtra(CareAlarm.EXTRA) && intent.getData() != null && "miaucarro".equals(intent.getData().getScheme())) {
@@ -31,6 +34,17 @@ public final class MainActivity extends FlutterActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         readDestination(intent);
+        readOAuth(intent);
+    }
+    private void readOAuth(Intent intent) {
+        if (intent == null || intent.getData() == null) return;
+        android.net.Uri uri = intent.getData();
+        if ("https".equals(uri.getScheme()) && "miau-conta.vercel.app".equals(uri.getHost()) &&
+            "/callback/miau-carro".equals(uri.getPath()) && uri.getPort() == -1 && uri.getUserInfo() == null) {
+            oauthCallback = uri.toString();
+            intent.setData(null);
+            if (oauth != null) oauth.invokeMethod("callbackReady", null);
+        }
     }
     @Override public void configureFlutterEngine(FlutterEngine engine) {
         super.configureFlutterEngine(engine);
@@ -69,6 +83,36 @@ public final class MainActivity extends FlutterActivity {
                 default: result.notImplemented();
             }
         });
+        new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), "br.com.miau.carro/preferences")
+            .setMethodCallHandler((call, result) -> {
+                if ("readTheme".equals(call.method)) {
+                    result.success(getSharedPreferences("carro_preferences", MODE_PRIVATE).getString("theme", "system"));
+                } else if ("writeTheme".equals(call.method)) {
+                    String value = call.arguments();
+                    if (!"system".equals(value) && !"light".equals(value) && !"dark".equals(value)) {
+                        result.error("invalid", "Tema inválido", null); return;
+                    }
+                    if (getSharedPreferences("carro_preferences", MODE_PRIVATE).edit().putString("theme", value).commit())
+                        result.success(null);
+                    else result.error("write", "Falha ao salvar", null);
+                } else result.notImplemented();
+            });
+        oauth = new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), "br.com.miau.carro/oauth");
+        oauth.setMethodCallHandler((call, result) -> {
+            if ("consume".equals(call.method)) {
+                String callback = oauthCallback; oauthCallback = null; result.success(callback);
+            } else if ("open".equals(call.method)) {
+                try {
+                    android.net.Uri uri = android.net.Uri.parse((String)call.arguments);
+                    if (!"https".equals(uri.getScheme()) || !"gpdlrimrskohvgcanuod.supabase.co".equals(uri.getHost()) ||
+                        !"/auth/v1/oauth/authorize".equals(uri.getPath()) || uri.getUserInfo() != null || uri.getPort() != -1)
+                        throw new IllegalArgumentException("URL");
+                    startActivity(new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE));
+                    result.success(null);
+                } catch (Exception e) { result.error("oauth","Não foi possível abrir o acesso.",null); }
+            } else result.notImplemented();
+        });
+        new BackupFiles(this, engine.getDartExecutor().getBinaryMessenger());
         new ApkUpdater(this, engine.getDartExecutor().getBinaryMessenger());
         recordFiles = new RecordFiles(this, engine.getDartExecutor().getBinaryMessenger());
     }

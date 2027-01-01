@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <application android:label="Miau Carro" android:name="${applicationName}" android:icon="@drawable/ic_launcher_miau" android:allowBackup="false">
+    <application android:label="${carroLabel}" android:name="${applicationName}" android:icon="@drawable/ic_launcher_miau" android:allowBackup="false">
         <provider android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths" />
@@ -17,6 +17,12 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="${carroOAuthHost}" android:path="/callback/miau-carro" />
             </intent-filter>
         </activity>
         <receiver android:name=".CareAlarm" android:exported="false">

@@ -1,0 +1,17 @@
+# Batch 5 — aparência, backup e Conta Miau
+
+## Implementação local
+- Ajustes > Aparência: Diurno = claro, Noturno = escuro, Automático = tema do sistema. Preferência privada em SharedPreferences Android; gravação confirmada antes de trocar o tema, sem login ou internet. Mantém temas SDK.
+- Backup local MCB1: PBKDF2-HMAC-SHA256 (600 mil iterações), salt aleatório de 16 bytes, AES-256-GCM com nonce aleatório de 12 bytes e tag autenticada. Senha de 10 a 256 caracteres, confirmação, nunca salva pela aplicação. Usar senha longa e única. Sem recuperação da senha.
+- Inclui snapshot schema 4 e bytes de todos os anexos referenciados. Limite total de 24 MiB, JSON até 4 MiB; falha inteira se um anexo faltar. Exportação pelo seletor nativo. A restauração valida formato, senha, referências, limites e colisões; prévia e confirmação explícita de substituição, guard contra alterações locais e gravação SQLite transacional. Arquivos novos são instalados antes do commit, sem sobrescrever arquivos diferentes; se commit falhar, arquivos órfãos são limpos pela rotina existente. Preferência de tema e credenciais não fazem parte do backup.
+- Sem alterações em pacote, assinatura, workflow e release-feed.
+
+## Nuvem preparada, desativada por padrão
+- CarroCloud usa a origem e a chave publicável da Conta Miau existente; tokens em armazenamento seguro local, identidade conferida pelo endpoint user, refresh com verificação de sujeito. Login de conta existente por e-mail/senha; não reutiliza OAuth client de outro app. Google, cadastro e recuperação exigem fluxo central próprio e validação.
+- SQL revisável em supabase/review/batch_5_carro_schema.sql, não aplicado em produção. Tabelas exclusivas, RLS owner/membro, grants mínimos, sem service_role no cliente, sem alterações de Auth/billing/outros apps. A ativação MIAU_CARRO_CLOUD=true só após testes autorizados.
+- Backup remoto manual, criptografado antes do envio; até 6 MiB cada, três cópias recentes via RPC. Não há backup automático ou expiração por tempo nesta versão. Sem S3 novo.
+- Compartilhamento por ID verificado da outra conta. Só veículo selecionado, cuidados, despesas e registros mecânicos sem anexos; CNH, documentos e arquivos não saem pelo compartilhamento. Conteúdo compartilhado não é E2E; servidor recebe JSON, protegido por RLS. Consentimento explícito. Owner revoga acesso futuro, não cópias já recebidas.
+- Sincronização manual por versões com revisão esperada (CAS), baseline por conta/compartilhamento, recepção explicitamente substitui o escopo compartilhável e preserva registros privados/outros veículos. Sem sincronização automática ou merge granular; conflito exige receber a versão atual e revisar/reaplicar mudanças. Não envia ao entrar na conta.
+
+## QA e ativação
+Skills UX e bugs consultadas. Sete testes novos escritos (tema, privacidade, colisões, persistência, widget), não executados localmente. CI e teste Android físico pendentes. Testar exportação com anexos, senha errada, arquivo corrompido, cancelamento SAF, armazenamento cheio, processo morto, restore e notificações, tema 320dp/fonte 2x e modo automático. Validar criptografia e limites de memória em aparelho. Para nuvem: revisar SQL, rodar testes de RLS com dois usuários sintéticos e terceiro não autorizado, CAS concorrente, revogação, expiração de sessão, quotas, retenção e restore cruzado; não habilitar sem evidências e autorização de deploy. Nenhum recurso novo de produção foi criado.
