@@ -25,6 +25,7 @@
                 <data android:scheme="https" android:host="${carroOAuthHost}" android:path="/callback/miau-carro" />
             </intent-filter>
         </activity>
+        <service android:name=".ManualPdfService" android:exported="false" android:isolatedProcess="true" />
         <receiver android:name=".CareAlarm" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>

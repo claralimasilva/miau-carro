@@ -112,6 +112,7 @@ public final class MainActivity extends FlutterActivity {
                 } catch (Exception e) { result.error("oauth","Não foi possível abrir o acesso.",null); }
             } else result.notImplemented();
         });
+        new ManualPdfBridge(this, engine.getDartExecutor().getBinaryMessenger());
         new BackupFiles(this, engine.getDartExecutor().getBinaryMessenger());
         new ApkUpdater(this, engine.getDartExecutor().getBinaryMessenger());
         recordFiles = new RecordFiles(this, engine.getDartExecutor().getBinaryMessenger());

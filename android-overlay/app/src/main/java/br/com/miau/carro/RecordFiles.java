@@ -21,15 +21,18 @@ final class RecordFiles {
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private final MainActivity activity;
     private MethodChannel.Result pending;
+    private boolean pendingPdf;
 
     RecordFiles(MainActivity activity, BinaryMessenger messenger) {
         this.activity = activity;
         new MethodChannel(messenger, "br.com.miau.carro/record_files").setMethodCallHandler((call, result) -> {
-            if ("pick".equals(call.method)) {
+            if ("pick".equals(call.method) || "pickPdf".equals(call.method)) {
                 if (pending != null) { result.error("busy", "Seleção em andamento.", null); return; }
                 try {
+                    pendingPdf = "pickPdf".equals(call.method);
                     Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,
+                        .setType(pendingPdf ? "application/pdf" : "*/*");
+                    if (!pendingPdf) intent.putExtra(Intent.EXTRA_MIME_TYPES,
                             new String[]{"application/pdf", "image/jpeg", "image/png", "image/webp"});
                     pending = result;
                     activity.startActivityForResult(intent, REQUEST);
@@ -51,7 +54,7 @@ final class RecordFiles {
     private static File directory(android.content.Context c) {
         return new File(c.getFilesDir(), "records");
     }
-    private static File safeFile(android.content.Context c, String id) throws IOException {
+    static File safeFile(android.content.Context c, String id) throws IOException {
         if (id == null || !id.matches("[a-f0-9]{32}\\.(pdf|jpg|png|webp)")) throw new IOException("Invalid id");
         File dir = directory(c);
         if (!dir.exists() && !dir.mkdirs()) throw new IOException("Directory");
@@ -75,6 +78,7 @@ final class RecordFiles {
     boolean result(int request, int status, Intent data) {
         if (request != REQUEST) return false;
         final MethodChannel.Result callback = pending;
+        final boolean pdfOnly = pendingPdf;
         pending = null;
         if (callback == null) return true;
         if (status != Activity.RESULT_OK || data == null || data.getData() == null) {
@@ -109,7 +113,9 @@ final class RecordFiles {
                         if (count == 0) continue;
                         n += count;
                     }
-                    id = UUID.randomUUID().toString().replace("-", "") + extension(head, n);
+                    String ext = extension(head, n);
+                    if (pdfOnly && !".pdf".equals(ext)) throw new IOException("PDF required");
+                    id = UUID.randomUUID().toString().replace("-", "") + ext;
                     destination = safeFile(activity, id);
                     total = n;
                     try (FileOutputStream out = new FileOutputStream(destination)) {
@@ -128,7 +134,7 @@ final class RecordFiles {
                 activity.runOnUiThread(() -> callback.success(metadata));
             } catch (Exception e) {
                 if (destination != null) destination.delete();
-                activity.runOnUiThread(() -> callback.error("import", "Não foi possível copiar. Use PDF, JPG, PNG ou WebP de até 10 MB.", null));
+                activity.runOnUiThread(() -> callback.error("import", pdfOnly ? "Selecione um PDF de até 10 MiB." : "Não foi possível copiar. Use PDF, JPG, PNG ou WebP de até 10 MiB.", null));
             }
         });
         return true;

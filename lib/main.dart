@@ -10,6 +10,7 @@ import 'care_ui.dart';
 import 'expenses_ui.dart';
 import 'expenses.dart';
 import 'records_ui.dart';
+import 'manual_ui.dart';
 import 'care.dart';
 import 'reminders.dart';
 import 'app_update.dart';
@@ -154,6 +155,13 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
       if (mounted) setState(() => error = 'Não foi possível salvar. Os dados anteriores foram preservados. Tente novamente.');
     }
   }
+  Future<void> openManual(Vehicle vehicle) async {
+    if (opening || g.busy || !mounted) return;
+    opening = true;
+    try {
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ManualPage(garage: g, vehicleId: vehicle.id)));
+    } finally { opening = false; }
+  }
   Future<void> openRecords(String? vehicleId) async {
     if (opening || g.busy || !mounted) return;
     opening = true;
@@ -234,7 +242,11 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
             const SizedBox(height: 16),
             Text('Documentos e diário', style: Theme.of(context).textTheme.titleLarge),
             Text('${s.records.where((r) => (r.vehicleId == active.id || r.vehicleId == null) && r.needsAttention(DateTime.now())).length} documento(s) exigem atenção'),
-            OutlinedButton(onPressed: () => openRecords(active.id), child: const Text('Documentos e registros'))],
+            OutlinedButton(onPressed: () => openRecords(active.id), child: const Text('Documentos e registros')),
+            const SizedBox(height: 16),
+            Text('Manual e manutenção avançada', style: Theme.of(context).textTheme.titleLarge),
+            const Text('Consulte o PDF, anote especificações, organize revisões e veja os custos.'),
+            OutlinedButton.icon(onPressed: g.busy ? null : () => openManual(active), icon: const Icon(Icons.menu_book_outlined), label: const Text('Manual e ferramentas'))],
         ]) : tab == 1 ? ListView.builder(key: const PageStorageKey('garagem'), padding: const EdgeInsets.all(16), itemCount: s.vehicles.length + 1,
           itemBuilder: (context, index) {
             if (index == 0) return Padding(padding: const EdgeInsets.only(bottom: 16), child: FilledButton.icon(onPressed: g.busy ? null : () => edit(), icon: const Icon(Icons.add), label: const Text('Adicionar veículo')));
