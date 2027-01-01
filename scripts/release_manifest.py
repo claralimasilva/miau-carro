@@ -28,10 +28,10 @@ if previous.exists():
     old = json.loads(previous.read_text()).get("signingCertificateSha256")
     if old and old.lower() != cert:
         raise SystemExit("Signing certificate differs from previous release")
-if expected and expected != cert:
+if expected != "ed0bb849309e95cca0df4cc2baf24a3fef55a948f307fd99aa4e342ded17dba1":
+    raise SystemExit("Missing or unexpected permanent signing certificate fingerprint")
+if expected != cert:
     raise SystemExit("Signing certificate differs from configured fingerprint")
-if not expected and not (previous.exists() and json.loads(previous.read_text()).get("signingCertificateSha256")):
-    print("First release: using the permanent environment keystore; configure its public fingerprint for independent pinning.")
 badging = subprocess.check_output([str(tool / "aapt"), "dump", "badging", str(apk)], text=True)
 match = re.search(r"package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", badging)
 if not match or match.groups() != ("br.com.miau.carro", str(code), version):

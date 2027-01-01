@@ -228,7 +228,7 @@ class GarageController extends ChangeNotifier {
     final local = at.toLocal();
     final next = task.afterCompletion(local, vehicle.odometer);
     final record = CareRecord(
-      id: task.id + ':' + task.revision.toString(), taskId: task.id,
+      id: '${task.id}:${task.revision}', taskId: task.id,
       vehicleId: task.vehicleId, title: task.title, day: civilDay(local),
       completedAt: at.toUtc(), odometer: vehicle.odometer, note: note.trim(),
     );

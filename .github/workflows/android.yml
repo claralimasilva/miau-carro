@@ -72,11 +72,11 @@ jobs:
       - name: Build signed APK and verify certificate
         if: steps.plan.outputs.build == 'true'
         env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.MIAU_CARRO_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 || secrets.SIGNING_KEY }}
-          MIAU_CARRO_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD || secrets.MIAU_CARRO_STORE_PASSWORD || secrets.KEY_STORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
-          MIAU_CARRO_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.MIAU_CARRO_KEY_ALIAS || secrets.KEY_ALIAS || secrets.ALIAS }}
-          MIAU_CARRO_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.MIAU_CARRO_KEY_PASSWORD || secrets.KEY_PASSWORD }}
-          EXPECTED_CERT: ${{ vars.MIAU_CARRO_CERT_SHA256 || vars.MIAU_CARRO_SIGNING_SHA256 || vars.ANDROID_CERT_SHA256 }}
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          MIAU_CARRO_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MIAU_CARRO_KEY_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
+          MIAU_CARRO_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.ANDROID_EXPECTED_CERT_SHA256 }}
           VERSION: ${{ steps.plan.outputs.version }}
           CODE: ${{ steps.plan.outputs.code }}
         run: |
@@ -84,6 +84,10 @@ jobs:
           for name in KEYSTORE_B64 MIAU_CARRO_STORE_PASSWORD MIAU_CARRO_KEY_ALIAS MIAU_CARRO_KEY_PASSWORD; do
             if [[ -z "${!name}" ]]; then echo "::error::Missing signing configuration: $name (environment miau-carro-release)"; exit 1; fi
           done
+          if [[ "$EXPECTED_CERT" != "ed0bb849309e95cca0df4cc2baf24a3fef55a948f307fd99aa4e342ded17dba1" ]]; then
+            echo "::error::Missing or unexpected permanent signing certificate fingerprint"
+            exit 1
+          fi
           export MIAU_CARRO_KEYSTORE="$RUNNER_TEMP/miau-carro-permanent.jks"
           trap 'rm -f "$MIAU_CARRO_KEYSTORE"' EXIT
           printf '%s' "$KEYSTORE_B64" | base64 --decode > "$MIAU_CARRO_KEYSTORE"
@@ -102,7 +106,7 @@ jobs:
           VERSION: ${{ steps.plan.outputs.version }}
           CODE: ${{ steps.plan.outputs.code }}
           BUILD_NEW: ${{ steps.plan.outputs.build }}
-          EXPECTED_CERT: ${{ vars.MIAU_CARRO_CERT_SHA256 || vars.MIAU_CARRO_SIGNING_SHA256 || vars.ANDROID_CERT_SHA256 }}
+          EXPECTED_CERT: ${{ vars.ANDROID_EXPECTED_CERT_SHA256 }}
         run: bash scripts/publish_release.sh
       - name: Upload signed build for inspection
         if: steps.plan.outputs.build == 'true'

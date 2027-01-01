@@ -1,5 +1,4 @@
 import 'package:flutter/services.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:miau_sdk/miau_sdk.dart';
 import 'package:uuid/uuid.dart';
@@ -51,9 +50,11 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     g.addListener(onGarageChanged);
-    if (ReminderBridge.supported) ReminderBridge.channel.setMethodCallHandler((call) async {
-      if (call.method == 'destinationReady' && mounted) await handleReminder();
-    });
+    if (ReminderBridge.supported) {
+      ReminderBridge.channel.setMethodCallHandler((call) async {
+        if (call.method == 'destinationReady' && mounted) await handleReminder();
+      });
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) unawaited(handleReminder()); });
   }
   @override
@@ -148,19 +149,23 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
   @override
   Widget build(BuildContext context) => ListenableBuilder(listenable: g, builder: (context, _) {
     final s = g.snapshot;
-    if (g.loadFailed) return Scaffold(appBar: AppBar(title: const Text('Miau Carro')), body: Center(child: Padding(
-      padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Text('Não foi possível ler sua garagem. Os dados originais não foram apagados.', textAlign: TextAlign.center),
+    if (g.loadFailed) {
+      return Scaffold(appBar: AppBar(title: const Text('Miau Carro')), body: Center(child: Padding(
+        padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Não foi possível ler sua garagem. Os dados originais não foram apagados.', textAlign: TextAlign.center),
         const SizedBox(height: 16), FilledButton(onPressed: g.busy ? null : g.load, child: const Text('Tentar novamente'))]))));
+    }
     if (s == null) return const Scaffold(body: Center(child: CircularProgressIndicator(semanticsLabel: 'Carregando garagem')));
-    if (!s.welcomed) return Scaffold(body: SafeArea(child: ListView(padding: const EdgeInsets.all(24), children: [
-      const SizedBox(height: 32), Icon(Icons.directions_car_outlined, size: 80, color: Theme.of(context).colorScheme.primary),
-      const SizedBox(height: 24), Text('Miau Carro', style: Theme.of(context).textTheme.headlineLarge),
-      const SizedBox(height: 12), const Text('Cuide dos seus veículos em um só lugar. Nesta primeira versão, sua garagem funciona sem conta e sem internet.'),
-      const SizedBox(height: 24), FilledButton(onPressed: g.busy ? null : () => edit(), child: const Text('Cadastrar veículo')),
-      const SizedBox(height: 8), TextButton(onPressed: g.busy ? null : () => perform(g.welcome), child: const Text('Explorar sem cadastrar')),
-      if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-    ])));
+    if (!s.welcomed) {
+      return Scaffold(body: SafeArea(child: ListView(padding: const EdgeInsets.all(24), children: [
+        const SizedBox(height: 32), Icon(Icons.directions_car_outlined, size: 80, color: Theme.of(context).colorScheme.primary),
+        const SizedBox(height: 24), Text('Miau Carro', style: Theme.of(context).textTheme.headlineLarge),
+        const SizedBox(height: 12), const Text('Cuide dos seus veículos em um só lugar. Nesta primeira versão, sua garagem funciona sem conta e sem internet.'),
+        const SizedBox(height: 24), FilledButton(onPressed: g.busy ? null : () => edit(), child: const Text('Cadastrar veículo')),
+        const SizedBox(height: 8), TextButton(onPressed: g.busy ? null : () => perform(g.welcome), child: const Text('Explorar sem cadastrar')),
+        if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+      ])));
+    }
     final active = s.active;
     return Scaffold(appBar: AppBar(title: Text(tab == 0 ? 'Miau Carro' : tab == 1 ? 'Garagem' : tab == 2 ? 'Cuidados' : 'Ajustes')),
       body: SafeArea(top: false, child: Column(children: [
