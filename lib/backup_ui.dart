@@ -197,7 +197,9 @@ class _CloudPageState extends State<CloudPage> {
       throw const CloudFailure('Selecione um veículo disponível.');
     }
     if (!RegExp(r'^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$').hasMatch(recipient) ||
-        recipient == cloud.userId) throw const CloudFailure('Informe o ID de outra Conta Miau.');
+        recipient == cloud.userId) {
+      throw const CloudFailure('Informe o ID de outra Conta Miau.');
+    }
     final ok = await confirm('Compartilhar ${vehicle.name}?','A outra conta poderá ler e publicar alterações de cuidados, despesas e registros mecânicos sem anexos. CNH, documentos e arquivos ficam privados. Dados compartilhados não têm criptografia ponta a ponta.','Compartilhar');
     if (!mounted || !ok) return;
     final sharingId = const Uuid().v4();

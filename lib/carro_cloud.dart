@@ -59,10 +59,14 @@ class CarroCloud {
   }
   Future<void> _accept(dynamic data, {String? expectedId}) async {
     if (data is! Map<String,dynamic> || data['access_token'] is! String ||
-        data['refresh_token'] is! String) throw const CloudFailure('Sessão inválida.');
+        data['refresh_token'] is! String) {
+      throw const CloudFailure('Sessão inválida.');
+    }
     final user = await _send('GET', '/auth/v1/user', token: data['access_token'] as String);
     if (user is! Map<String,dynamic> || user['id'] is! String ||
-        (expectedId != null && user['id'] != expectedId)) throw const CloudFailure('Identidade não confirmada.');
+        (expectedId != null && user['id'] != expectedId)) {
+      throw const CloudFailure('Identidade não confirmada.');
+    }
     final seconds = (data['expires_in'] as num?)?.toInt() ?? 3600;
     final session = {...data, 'user': user, 'expires_at': DateTime.now().millisecondsSinceEpoch ~/ 1000 + seconds};
     await storage.write(key: sessionKey, value: jsonEncode(session));
