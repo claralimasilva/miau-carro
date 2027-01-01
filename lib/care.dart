@@ -197,7 +197,7 @@ List<CareTask> starterCareTasks(String vehicleId,String kind,Iterable<CareTask> 
 
 StarterCare? starterForTask(CareTask task) {
   for(final item in starterCare) {
-    if(task.id==item.id(task.vehicleId)) return item;
+    if(task.id==item.id(task.vehicleId) && [item.title,...item.aliases].any((a)=>_careKey(a)==_careKey(task.title))) return item;
   }
   return null;
 }

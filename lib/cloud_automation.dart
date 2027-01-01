@@ -84,6 +84,7 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
   bool busy=false, _disposed=false, _foreground=true, _started=false;
   bool automaticBackup=false;
   bool _tickPending=false;
+  bool _oauthSignal=false, _checkedStartup=false;
   DateTime? _finishUntil;
   DateTime? _lastTick;
   GarageSnapshot? _observedSnapshot;
@@ -139,7 +140,11 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     garage.addListener(_changed);
     if (CarroCloud.oauthReady) {
       oauthChannel.setMethodCallHandler((call) async {
-        if (call.method=='callbackReady') schedule(immediate:true);
+        if (call.method=='callbackReady') {
+          _oauthSignal=true;
+          _tickPending=true;
+          schedule(immediate:true);
+        }
       });
     }
     _timer=Timer.periodic(const Duration(minutes:2),(_)=>schedule(immediate:true));
@@ -148,12 +153,13 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
   void _changed() {
     if (!garage.busy && !garage.loadFailed && !identical(_observedSnapshot,garage.snapshot)) {
       _observedSnapshot=garage.snapshot;
-      schedule();
+      if (!_foreground) { _tickPending=true; } else { schedule(); }
     }
   }
   void schedule({bool immediate=false}) {
     if (!_started || _disposed || !_foreground) return;
     if (busy) { _tickPending=true; return; }
+    _tickPending=false;
     _debounce?.cancel();
     _debounce=Timer(immediate?Duration.zero:const Duration(seconds:5),()=>unawaited(tick()));
   }
@@ -164,7 +170,7 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
       _finishUntil=null;
       final elapsed=_lastTick==null?null:DateTime.now().difference(_lastTick!);
       // OAuth callbacks and durable local changes still schedule immediately.
-      if(_tickPending || elapsed==null || elapsed.isNegative || elapsed>=const Duration(seconds:45)) {
+      if(_tickPending || _oauthSignal || elapsed==null || elapsed.isNegative || elapsed>=const Duration(seconds:45)) {
         schedule(immediate:true);
       }
     } else {
@@ -172,6 +178,7 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
       // while Android keeps the process alive; never start new background ticks.
       if (wasForeground && busy) _finishUntil=DateTime.now().add(const Duration(seconds:20));
       if (state==AppLifecycleState.detached) _finishUntil=null;
+      if (_debounce?.isActive==true) _tickPending=true;
       _debounce?.cancel();
     }
   }
@@ -352,11 +359,14 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> tick() async {
     if (!_foreground || _disposed || !CarroCloud.enabled) return;
     if (busy) { _tickPending=true; return; }
+    if (_checkedStartup && !_oauthSignal && !automaticBackup && automaticShares.isEmpty) return;
     _lastTick=DateTime.now();
     try {
       await exclusive(() async {
         await ensureLoaded();
+        _oauthSignal=false;
         await _consumeOAuth();
+        _checkedStartup=true;
         if (cloud.userId==null || _disposed || !_foreground) return;
         if (automaticShares.isNotEmpty) {
           final rows=await cloud.garages();
