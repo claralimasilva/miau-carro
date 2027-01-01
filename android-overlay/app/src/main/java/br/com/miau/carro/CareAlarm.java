@@ -71,7 +71,7 @@ public final class CareAlarm extends BroadcastReceiver {
             if (!rows.moveToFirst()) return null;
             JSONObject data = new JSONObject(rows.getString(0));
             int schema = data.getInt("schema");
-            if (schema != 1 && schema != 2) throw new IllegalStateException("Unsupported schema");
+            if (schema != 1 && schema != 2 && schema != 3) throw new IllegalStateException("Unsupported schema");
             return data;
         }
     }
