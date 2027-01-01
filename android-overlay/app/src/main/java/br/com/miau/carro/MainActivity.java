@@ -87,6 +87,13 @@ public final class MainActivity extends FlutterActivity {
             .setMethodCallHandler((call, result) -> {
                 if ("readTheme".equals(call.method)) {
                     result.success(getSharedPreferences("carro_preferences", MODE_PRIVATE).getString("theme", "system"));
+                } else if ("readTab".equals(call.method)) {
+                    result.success(getSharedPreferences("carro_preferences", MODE_PRIVATE).getInt("last_tab", 0));
+                } else if ("writeTab".equals(call.method)) {
+                    Integer value = call.arguments();
+                    if (value == null || value < 0 || value > 4) { result.error("invalid","Aba inválida",null); return; }
+                    getSharedPreferences("carro_preferences", MODE_PRIVATE).edit().putInt("last_tab",value).apply();
+                    result.success(null);
                 } else if ("writeTheme".equals(call.method)) {
                     String value = call.arguments();
                     if (!"system".equals(value) && !"light".equals(value) && !"dark".equals(value)) {
@@ -112,6 +119,20 @@ public final class MainActivity extends FlutterActivity {
                 } catch (Exception e) { result.error("oauth","Não foi possível abrir o acesso.",null); }
             } else result.notImplemented();
         });
+        new MethodChannel(engine.getDartExecutor().getBinaryMessenger(),"br.com.miau.carro/research")
+            .setMethodCallHandler((call,result)->{
+                if (!"open".equals(call.method)) { result.notImplemented(); return; }
+                try {
+                    android.net.Uri uri=android.net.Uri.parse((String)call.arguments);
+                    java.util.Set<String> hosts=new java.util.HashSet<>(java.util.Arrays.asList(
+                        "www.google.com","servicos.fiat.com.br","www.vw.com.br","www.chevrolet.com.br",
+                        "www.honda.com.br","www.ford.com.br","www.renault.com.br","www.hyundai.com.br"));
+                    if (!"https".equals(uri.getScheme()) || !hosts.contains(uri.getHost()) || uri.getUserInfo()!=null ||
+                        uri.getPort()!=-1 || uri.getFragment()!=null) throw new IllegalArgumentException("URL");
+                    startActivity(new Intent(Intent.ACTION_VIEW,uri).addCategory(Intent.CATEGORY_BROWSABLE));
+                    result.success(null);
+                }catch(Exception e){result.error("research","Não foi possível abrir a pesquisa.",null);}
+            });
         new ManualPdfBridge(this, engine.getDartExecutor().getBinaryMessenger());
         new ReportFiles(this, engine.getDartExecutor().getBinaryMessenger());
         new BackupFiles(this, engine.getDartExecutor().getBinaryMessenger());

@@ -85,6 +85,8 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
   bool automaticBackup=false;
   bool _tickPending=false;
   DateTime? _finishUntil;
+  DateTime? _lastTick;
+  GarageSnapshot? _observedSnapshot;
   bool get _canFinish => !_disposed && (_foreground || (_finishUntil?.isAfter(DateTime.now()) ?? false));
   int cloudRevision=0;
   Set<String> automaticShares={};
@@ -144,7 +146,10 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     schedule(immediate:true);
   }
   void _changed() {
-    if (!garage.busy && !garage.loadFailed) schedule();
+    if (!garage.busy && !garage.loadFailed && !identical(_observedSnapshot,garage.snapshot)) {
+      _observedSnapshot=garage.snapshot;
+      schedule();
+    }
   }
   void schedule({bool immediate=false}) {
     if (!_started || _disposed || !_foreground) return;
@@ -157,7 +162,11 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     _foreground=state==AppLifecycleState.resumed;
     if (_foreground) {
       _finishUntil=null;
-      schedule(immediate:true);
+      final elapsed=_lastTick==null?null:DateTime.now().difference(_lastTick!);
+      // OAuth callbacks and durable local changes still schedule immediately.
+      if(_tickPending || elapsed==null || elapsed.isNegative || elapsed>=const Duration(seconds:45)) {
+        schedule(immediate:true);
+      }
     } else {
       // Let already authorized in-flight work finish during a bounded grace
       // while Android keeps the process alive; never start new background ticks.
@@ -343,6 +352,7 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> tick() async {
     if (!_foreground || _disposed || !CarroCloud.enabled) return;
     if (busy) { _tickPending=true; return; }
+    _lastTick=DateTime.now();
     try {
       await exclusive(() async {
         await ensureLoaded();

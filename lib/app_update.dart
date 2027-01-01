@@ -35,18 +35,21 @@ class AppUpdates extends ChangeNotifier {
     try {
       final installed = await channel.invokeMapMethod<String, dynamic>('installed');
       installedVersion = installed?['version'] as String?;
-      final result = await channel.invokeMapMethod<String, dynamic>('check');
+      final result = await channel.invokeMapMethod<String, dynamic>('check',{'manual':manual});
       if (result == null) throw StateError('Manifesto indisponível');
       version = result['version'] as String;
       availableCode = result['available'] == true ? result['versionCode'] as int : null;
       lastFailed = false;
+      final stamp=result['checkedAt'];
+      checkedAt=stamp is int?DateTime.fromMillisecondsSinceEpoch(stamp):DateTime.now();
       message = availableCode == null ? 'Você está na versão mais recente.' : 'Versão $version disponível.';
     } catch (_) {
       lastFailed = true;
+      checkedAt=DateTime.now();
       availableCode = null;
       message = 'Não foi possível consultar a versão. O app continua funcionando offline.';
     } finally {
-      checking = false; checkedAt = DateTime.now(); notifyListeners();
+      checking = false; notifyListeners();
     }
   }
   Future<void> install() async {

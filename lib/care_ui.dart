@@ -186,6 +186,7 @@ class _CarePanelState extends State<CarePanel> {
               color: status == CareStatus.due ? Theme.of(context).colorScheme.error : null,
               fontWeight: status == CareStatus.due ? FontWeight.bold : FontWeight.normal,
             )),
+            if (starterForTask(task)!=null) TextButton.icon(onPressed:()=>showDialog<void>(context:context,builder:(ctx)=>AlertDialog(scrollable:true,title:Text(task.title),content:Text(starterForTask(task)!.detail),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Fechar'))])),icon:const Icon(Icons.help_outline),label:const Text('Como verificar')),
             if (task.isSnoozed(now)) Text('Aviso adiado até ${_date(task.snoozedUntilDay!)}'),
             if (task.dueDay != null) Text('Vencimento: ${_date(task.dueDay!)}'),
             if (task.dueKm != null) Text('Vencimento: ${task.dueKm} km'),
@@ -417,6 +418,7 @@ class _CareCompletionState extends State<CareCompletion> {
       Text(widget.vehicle.name),
       const SizedBox(height: 16),
       const Text('Registre somente depois de realizar a verificação ou serviço. Isso não atesta que o veículo está seguro.'),
+      if(starterForTask(widget.task)!=null)Padding(padding:const EdgeInsets.only(top:8),child:Text(starterForTask(widget.task)!.detail)),
       if (widget.task.title.toLowerCase().contains('arrefecimento'))
         const Padding(padding: EdgeInsets.only(top: 8),
           child: Text('Verifique com o motor frio. Nunca abra o reservatório quente.')),

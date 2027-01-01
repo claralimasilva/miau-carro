@@ -68,6 +68,7 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     g.addListener(onGarageChanged);
+    unawaited(restoreTab());
     if (ReminderBridge.supported) {
       ReminderBridge.channel.setMethodCallHandler((call) async {
         if (call.method == 'destinationReady' && mounted) {
@@ -91,7 +92,7 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
     if (!g.busy && (_pendingReminder != null || _reminderSignal)) unawaited(handleReminder());
     if (!g.busy && !g.loadFailed && g.snapshot != null && !identical(_lastSnapshot, g.snapshot)) {
       _lastSnapshot = g.snapshot;
-      unawaited(ReminderBridge.refresh());
+      refreshReminders(force:true);
       unawaited(handleReminder());
     }
   }
@@ -139,11 +140,11 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
       final v = g.snapshot?.active;
       if (v == null || v.id != vehicleId) return;
       if (dest['taskId'] == 'odometer') {
-        setState(() => tab = 0);
+        selectTab(0);
         await mileage(v);
         return;
       }
-      setState(() => tab = 2);
+      selectTab(2);
       final match = g.snapshot!.careTasks.where((t) => t.vehicleId == v.id &&
         t.id == dest['taskId'] && t.revision == dest['revision'] && !t.archived && !t.isSnoozed(DateTime.now()));
       if (match.isNotEmpty && ModalRoute.of(context)?.isCurrent == true) {
@@ -164,9 +165,36 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
   void dispose() { _routeObserver.unsubscribe(this); if (ReminderBridge.supported) ReminderBridge.channel.setMethodCallHandler(null); g.removeListener(onGarageChanged); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && mounted) { setState(() {}); unawaited(ReminderBridge.refresh()); unawaited(handleReminder()); }
+    if (state == AppLifecycleState.resumed && mounted) {
+      final today=civilDay(DateTime.now());
+      if(today!=_visibleDay){setState(()=>_visibleDay=today);refreshReminders(force:true);}else{refreshReminders();}
+      unawaited(handleReminder());
+    }
   }
   int tab = 0;
+  bool _tabChosen=false;
+  String _visibleDay=civilDay(DateTime.now());
+  DateTime? _lastReminderRefresh;
+  static const _preferences=MethodChannel('br.com.miau.carro/preferences');
+  Future<void> restoreTab() async {
+    if (g.storage is! SqliteGarageStorage) return;
+    try {
+      final saved=await _preferences.invokeMethod<int>('readTab');
+      if(mounted && !_tabChosen && saved!=null && saved>=0 && saved<=4 && tab!=saved) setState(()=>tab=saved);
+    }catch(_){/* local navigation preference is optional */}
+  }
+  void selectTab(int value) {
+    if(value<0 || value>4)return;
+    _tabChosen=true;
+    if(tab!=value)setState(()=>tab=value);
+    if(g.storage is SqliteGarageStorage)unawaited(_preferences.invokeMethod<void>('writeTab',value).catchError((Object _){}));
+  }
+  void refreshReminders({bool force=false}) {
+    final now=DateTime.now(),last=_lastReminderRefresh;
+    if(!force && last!=null && !now.difference(last).isNegative && now.difference(last)<const Duration(minutes:2))return;
+    _lastReminderRefresh=now;
+    unawaited(ReminderBridge.refresh());
+  }
   bool opening = false;
   String? error;
   GarageController get g => widget.garage;
@@ -261,14 +289,14 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
               const SizedBox(height: 16), Text(active.odometer == null ? 'Quilometragem não informada' : '${formatKm(active.odometer!)} km', style: Theme.of(context).textTheme.titleLarge),
               if (active.odometerAt != null) Text('Atualizada em ${formatDate(active.odometerAt!.toLocal())}'),
               const SizedBox(height: 12), FilledButton.tonal(onPressed: g.busy ? null : () => mileage(active), child: const Text('Atualizar km')),
-            ]))), const SizedBox(height: 12), OutlinedButton(onPressed: () => setState(() => tab = 1), child: const Text('Ver garagem')), const SizedBox(height: 20),
-            CareSummary(snapshot: s, vehicle: active, onOpen: () => setState(() => tab = 2)),
+            ]))), const SizedBox(height: 12), OutlinedButton(onPressed: () => selectTab(1), child: const Text('Ver garagem')), const SizedBox(height: 20),
+            CareSummary(snapshot: s, vehicle: active, onOpen: () => selectTab(2)),
             OutlinedButton.icon(onPressed: () => openTool(AgendaPage(garage:g,vehicleId:active.id)), icon:const Icon(Icons.calendar_month_outlined), label:const Text('Calendário de vencimentos')),
             const SizedBox(height: 16),
             Text('Gastos deste mês', style: Theme.of(context).textTheme.titleLarge),
             Text(money(ExpenseSummary(s.expenses, active.id, civilDay(DateTime.now()).substring(0, 7)).totalCents)),
             const SizedBox(height: 8),
-            OutlinedButton(onPressed: () => setState(() => tab = 3), child: const Text('Ver gastos')),
+            OutlinedButton(onPressed: () => selectTab(3), child: const Text('Ver gastos')),
             OutlinedButton.icon(onPressed: () => openTool(ReportsPage(garage:g,vehicleId:active.id)), icon:const Icon(Icons.receipt_long_outlined), label:const Text('Relatórios PDF e CSV')),
             const SizedBox(height: 16),
             Text('Documentos e diário', style: Theme.of(context).textTheme.titleLarge),
@@ -303,7 +331,7 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
             ListTile(leading:const Icon(Icons.help_outline),title:const Text('Ajuda e novidades'),onTap:()=>openTool(const HelpPage())),
             const ListTile(title: Text('Sobre'), subtitle: Text('Miau Carro · Cuidados preventivos\nDesenvolvido por: Clara Cavalcante')),
           ])),
-      ])), bottomNavigationBar: NavigationBar(labelBehavior: MediaQuery.sizeOf(context).width < 400 || MediaQuery.textScalerOf(context).scale(14) > 18 ? NavigationDestinationLabelBehavior.onlyShowSelected : NavigationDestinationLabelBehavior.alwaysShow, selectedIndex: tab, onDestinationSelected: (i) => setState(() => tab = i), destinations: const [
+      ])), bottomNavigationBar: NavigationBar(labelBehavior: MediaQuery.sizeOf(context).width < 400 || MediaQuery.textScalerOf(context).scale(14) > 18 ? NavigationDestinationLabelBehavior.onlyShowSelected : NavigationDestinationLabelBehavior.alwaysShow, selectedIndex: tab, onDestinationSelected: (i) => selectTab(i), destinations: const [
         NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Início'), NavigationDestination(icon: Icon(Icons.directions_car_outlined), label: 'Garagem'), NavigationDestination(icon: Icon(Icons.build_outlined), label: 'Cuidados'), NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), label: 'Gastos'), NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Ajustes')]),
     );
   });
