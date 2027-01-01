@@ -4,17 +4,19 @@ import 'package:uuid/uuid.dart';
 import 'backup.dart';
 import 'carro_cloud.dart';
 import 'garage.dart';
+import 'cloud_automation.dart';
 
 class BackupSettings extends StatelessWidget {
-  const BackupSettings({super.key, required this.garage});
+  const BackupSettings({super.key, required this.garage, required this.automation});
   final GarageController garage;
+  final CloudAutomation automation;
   @override Widget build(BuildContext context) => Column(children: [
     ListTile(leading: const Icon(Icons.backup_outlined), title: const Text('Backup e restauração'),
       subtitle: const Text('Cópia criptografada, incluindo anexos'),
-      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => BackupPage(garage: garage)))),
+      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => BackupPage(garage: garage, automation: automation)))),
     ListTile(leading: const Icon(Icons.person_outline), title: const Text('Conta Miau e garagem compartilhada'),
       subtitle: const Text(CarroCloud.enabled ? 'Acesso opcional, backups e compartilhamento' : 'Integração de nuvem aguardando validação'),
-      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CloudPage(garage: garage)))),
+      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CloudPage(garage: garage, automation: automation)))),
   ]);
 }
 
@@ -60,14 +62,15 @@ class _PasswordDialogState extends State<_PasswordDialog> {
 Future<bool> confirmRestore(BuildContext context, GarageSnapshot snapshot) async =>
   await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
     scrollable: true, title: const Text('Substituir a garagem deste aparelho?'),
-    content: Text('A cópia contém ${snapshot.vehicles.length} veículo(s), ${snapshot.careTasks.length} cuidado(s), ${snapshot.expenses.length} gasto(s) e ${snapshot.records.length} registro(s). Ela substituirá os dados atuais. Exporte uma cópia de segurança antes de continuar.'),
+    content: Text('A cópia contém ${snapshot.vehicles.length} veículo(s), ${snapshot.careTasks.length} cuidado(s), ${snapshot.expenses.length} gasto(s) e ${snapshot.records.length} registro(s). Ela substituirá os dados atuais e pausará as automações de nuvem. Exporte uma cópia de segurança antes de continuar.'),
     actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
       FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Restaurar backup'))],
   )) ?? false;
 
 class BackupPage extends StatefulWidget {
-  const BackupPage({super.key, required this.garage});
+  const BackupPage({super.key, required this.garage, required this.automation});
   final GarageController garage;
+  final CloudAutomation automation;
   @override State<BackupPage> createState() => _BackupPageState();
 }
 class _BackupPageState extends State<BackupPage> {
@@ -77,7 +80,7 @@ class _BackupPageState extends State<BackupPage> {
   Future<void> run(Future<void> Function() action) async {
     if (busy || widget.garage.busy || widget.garage.loadFailed || widget.garage.snapshot == null) return;
     setState(() { busy = true; message = null; });
-    try { await action(); }
+    try { await widget.automation.exclusive(action); }
     catch (_) { if (mounted) setState(() => message = 'Não foi possível concluir. Confira a senha, o arquivo e o limite de 24 MB. Os registros atuais foram preservados se a restauração não foi confirmada.'); }
     finally { if (mounted) setState(() => busy = false); }
   }
@@ -101,6 +104,7 @@ class _BackupPageState extends State<BackupPage> {
     final confirm = await confirmRestore(context, preview);
     if (!confirm || !mounted) return;
     if (widget.garage.snapshot?.encode() != local) throw StateError('Dados alterados');
+    await widget.automation.pauseAll();
     await codec.restoreFiles(bytes, password, preview);
     await widget.garage.restoreSnapshot(preview, local);
     if (mounted) setState(() => message = 'Garagem restaurada neste aparelho.');
@@ -124,37 +128,135 @@ class _BackupPageState extends State<BackupPage> {
 }
 
 class CloudPage extends StatefulWidget {
-  const CloudPage({super.key, required this.garage});
+  const CloudPage({super.key, required this.garage, required this.automation});
   final GarageController garage;
+  final CloudAutomation automation;
   @override State<CloudPage> createState() => _CloudPageState();
 }
 class _CloudPageState extends State<CloudPage> {
-  final cloud = CarroCloud();
+  CloudAutomation get automation => widget.automation;
+  CarroCloud get cloud => automation.cloud;
   final codec = BackupCodec();
   final email = TextEditingController(), password = TextEditingController(), member = TextEditingController();
-  bool busy = false;
+  final code = TextEditingController();
+  String? challengeEmail;
+  bool recovery = false;
+  bool _manualBusy = false;
+  bool get busy => _manualBusy || automation.busy;
   String? message;
   List<Map<String,dynamic>> backups = [], shared = [];
-  @override void initState() { super.initState(); if (CarroCloud.enabled) run(() async { await cloud.load(); await refresh(); }); }
-  @override void dispose() { email.dispose(); password.dispose(); member.dispose(); cloud.dispose(); super.dispose(); }
+  @override void initState() {
+    super.initState(); automation.addListener(_changed);
+    if (CarroCloud.enabled) WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !busy) run(() async { await automation.ensureLoaded(); await refresh(); });
+    });
+  }
+  String? _visibleUser;
+  void _changed() {
+    if (!mounted) return;
+    if (_visibleUser!=cloud.userId) {
+      _visibleUser=cloud.userId; backups=[]; shared=[];
+    }
+    setState(() {});
+  }
+  @override void dispose() {
+    automation.removeListener(_changed);
+    email.dispose(); password.dispose(); member.dispose(); code.dispose(); super.dispose();
+  }
   Future<void> run(Future<void> Function() action) async {
     if (busy) return;
-    setState(() { busy = true; message = null; });
-    try { await action(); }
+    setState(() { _manualBusy = true; message = null; });
+    try { await automation.exclusive(action); }
     on CloudFailure catch (e) { if (mounted) setState(() => message = e.message); }
     catch (_) { if (mounted) setState(() => message = 'Não foi possível concluir. Os dados locais permanecem disponíveis.'); }
-    finally { if (mounted) setState(() => busy = false); }
+    finally { if (mounted) setState(() => _manualBusy = false); automation.schedule(immediate: true); }
   }
   Future<void> refresh() async {
     if (cloud.userId == null) return;
     final b = await cloud.backups(), s = await cloud.garages();
     for (final row in s) { validateShared(row['payload'], row['vehicle_id'] as String); }
-    if (mounted) setState(() { backups = b; shared = s; });
+    if (mounted) setState(() { _visibleUser=cloud.userId; backups = b; shared = s; });
   }
   Future<void> login() => run(() async {
     if (email.text.trim().isEmpty || password.text.isEmpty) throw const CloudFailure('Informe e-mail e senha da Conta Miau.');
-    try { await cloud.signIn(email.text, password.text); }
-    finally { password.clear(); }
+    try {
+      await cloud.cancelOAuth();
+      await cloud.signIn(email.text, password.text);
+    } on CloudFailure catch (e) {
+      if (e.code=='email_not_confirmed' && mounted) {
+        setState(() { challengeEmail=email.text.trim(); recovery=false; });
+      }
+      rethrow;
+    } finally { if (mounted) password.clear(); }
+    await refresh();
+  });
+  Future<void> register() => run(() async {
+    final address=email.text.trim();
+    await cloud.cancelOAuth();
+    final connected=await cloud.signUp(address,password.text);
+    if (!mounted) return;
+    password.clear();
+    if (!connected) {
+      setState(() { challengeEmail=address; recovery=false; message='Confira o e-mail de confirmação da Conta Miau.'; });
+    } else { await refresh(); }
+  });
+  Future<void> beginRecovery() => run(() async {
+    final address=email.text.trim();
+    await cloud.cancelOAuth();
+    await cloud.requestRecovery(address);
+    if (mounted) setState(() {
+      challengeEmail=address; recovery=true;
+      message='Se existir uma conta, siga as instruções recebidas. Se o e-mail trouxer um código, informe-o aqui.';
+    });
+  });
+  Future<void> verifyCode() => run(() async {
+    final address=challengeEmail;
+    if (address==null) return;
+    if (recovery) {
+      await cloud.resetPassword(address,code.text,password.text);
+      if (!mounted) return;
+      setState(() { challengeEmail=null; recovery=false; message='Senha alterada. Entre novamente.'; });
+    } else {
+      await cloud.confirmSignup(address,code.text);
+      if (!mounted) return;
+      setState(() { challengeEmail=null; recovery=false; });
+      await refresh();
+    }
+    if (mounted) { code.clear(); password.clear(); }
+  });
+  Future<void> toggleBackup(bool enable) => run(() async {
+    if (!enable) {
+      await automation.setBackup(null);
+      return;
+    }
+    final yes=await confirm('Ativar backup automático?',
+      'A senha ficará protegida no armazenamento seguro deste aparelho. A cópia criptografada incluirá documentos e anexos. O envio ocorre ao abrir e usar o aplicativo, quando houver alteração, no máximo uma vez a cada 24 horas. Guarde a senha para restaurar em outro dispositivo.',
+      'Ativar backup');
+    if (!mounted || !yes) return;
+    final secret=await backupPassword(context,create:true);
+    if (!mounted || secret==null) return;
+    await automation.setBackup(secret);
+  });
+  Future<void> toggleSharing(String id,bool enable) => run(() async {
+    if (enable) {
+      final ok=await confirm('Sincronizar automaticamente?',
+        'Alterações deste veículo serão enviadas e recebidas durante o uso do aplicativo. Mudanças independentes são mescladas; conflitos ficam parados até sua decisão.',
+        'Ativar sincronização');
+      if (!mounted || !ok) return;
+    }
+    await automation.setSharing(id,enable);
+  });
+  Future<void> resolve(String id) => run(() async {
+    final keep=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      scrollable:true,title:const Text('Resolver registros em conflito'),
+      content:const Text('As alterações independentes serão preservadas. Escolha a origem apenas dos registros que foram alterados de formas incompatíveis. Exporte um backup se precisar guardar ambas as versões.'),
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar')),
+        OutlinedButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Preferir nuvem')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Preferir aparelho')),
+      ]));
+    if (!mounted || keep==null) return;
+    await automation.resolveConflict(id,keep);
     await refresh();
   });
   Future<void> upload() => run(() async {
@@ -179,6 +281,7 @@ class _CloudPageState extends State<CloudPage> {
     final ok = await confirmRestore(context, preview);
     if (!ok || !mounted) return;
     if (widget.garage.snapshot?.encode() != local) throw const CloudFailure('Garagem mudou. Tente novamente.');
+    await automation.pauseAll();
     await codec.restoreFiles(bytes, secret, preview);
     await widget.garage.restoreSnapshot(preview, local);
     if (mounted) setState(() => message = 'Backup restaurado neste aparelho.');
@@ -204,13 +307,18 @@ class _CloudPageState extends State<CloudPage> {
     if (!mounted || !ok) return;
     final sharingId = const Uuid().v4();
     await cloud.createShared(sharingId, recipient, sharedSubset(snapshot, vehicle.id));
-    await cloud.markBaseline(sharingId, 0);
+    await automation.remember(sharingId, 0, sharedSubset(snapshot, vehicle.id));
     member.clear();
     await refresh();
     if (mounted) setState(() => message = 'Garagem compartilhada com a conta indicada.');
   });
   Future<void> pull(Map<String,dynamic> row) => run(() async {
     if (widget.garage.snapshot == null || widget.garage.busy || widget.garage.loadFailed) throw const CloudFailure('Garagem indisponível.');
+    final current = await cloud.garages();
+    final match=current.where((r)=>r['id']==row['id']);
+    if (match.isEmpty) throw const CloudFailure('Compartilhamento indisponível.');
+    row=match.first;
+    if (!mounted) return;
     final local = widget.garage.snapshot!;
     final remote = validateShared(row['payload'], row['vehicle_id'] as String);
     final merged = mergeShared(local, remote);
@@ -219,16 +327,21 @@ class _CloudPageState extends State<CloudPage> {
       'Receber versão');
     if (!mounted || !ok) return;
     await widget.garage.restoreSnapshot(merged, local.encode());
-    await cloud.markBaseline(row['id'] as String, row['revision'] as int);
+    await automation.remember(row['id'] as String, row['revision'] as int, remote);
     if (mounted) setState(() => message = 'Versão recebida neste aparelho.');
   });
   Future<void> push(Map<String,dynamic> row) => run(() async {
     if (widget.garage.snapshot == null || widget.garage.busy || widget.garage.loadFailed) throw const CloudFailure('Garagem indisponível.');
+    final current=await cloud.garages();
+    final match=current.where((r)=>r['id']==row['id']);
+    if (match.isEmpty) throw const CloudFailure('Compartilhamento indisponível.');
+    row=match.first;
+    if (!mounted) return;
     final local = widget.garage.snapshot!;
     final id = row['vehicle_id'] as String;
     if (!local.vehicles.any((v)=>v.id==id)) throw const CloudFailure('Receba a garagem antes de publicar.');
     final remote = validateShared(row['payload'], id);
-    if (await cloud.baseline(row['id'] as String) != row['revision']) {
+    if ((await automation.readVersion(row['id'] as String))?.revision != row['revision']) {
       throw const CloudFailure('Receba a versão compartilhada atual antes de publicar alterações. Exporte um backup se precisar preservar seus dados locais.');
     }
     if (!mounted) return;
@@ -237,7 +350,7 @@ class _CloudPageState extends State<CloudPage> {
       'Publicar alterações');
     if (!mounted || !ok) return;
     await cloud.publish(row['id'] as String, row['revision'] as int, sharedSubset(local,id));
-    await cloud.markBaseline(row['id'] as String, (row['revision'] as int) + 1);
+    await automation.remember(row['id'] as String, (row['revision'] as int) + 1, sharedSubset(local,id));
     await refresh();
     if (mounted) setState(() => message = 'Alterações publicadas.');
   });
@@ -250,16 +363,34 @@ class _CloudPageState extends State<CloudPage> {
         const Text('O backup local criptografado já está disponível. A integração de conta e garagem compartilhada exige validação do servidor antes de ser ativada.'),
       ] else ...[
         if (cloud.userId == null) ...[
-          const Text('Use sua Conta Miau existente. Entrar não envia a garagem automaticamente.'),
+          const Text('Use ou crie sua Conta Miau. Entrar não envia a garagem automaticamente.'),
           const SizedBox(height: 12),
-          TextField(controller: email, enabled: !busy, keyboardType: TextInputType.emailAddress,
+          TextField(controller: email, enabled: !busy && challengeEmail==null, keyboardType: TextInputType.emailAddress,
             decoration: const InputDecoration(labelText: 'E-mail', border: OutlineInputBorder())),
           const SizedBox(height: 12),
-          TextField(controller: password, enabled: !busy, obscureText: true, autocorrect: false, enableSuggestions: false,
-            decoration: const InputDecoration(labelText: 'Senha', border: OutlineInputBorder())),
+          if (challengeEmail==null || recovery) TextField(controller: password, enabled: !busy, obscureText: true, autocorrect: false, enableSuggestions: false,
+            decoration: InputDecoration(labelText: recovery?'Nova senha':'Senha', border: const OutlineInputBorder())),
           const SizedBox(height: 12),
-          FilledButton(onPressed: busy ? null : login, child: const Text('Entrar')),
-          TextButton(onPressed: busy ? null : () => run(() async { await cloud.signOut(); if (mounted) setState(() { backups=[]; shared=[]; }); }),
+          if (challengeEmail==null) ...[
+            FilledButton(onPressed: busy ? null : login, child: const Text('Entrar')),
+            OutlinedButton(onPressed:busy?null:register,child:const Text('Criar Conta Miau')),
+            TextButton(onPressed:busy?null:beginRecovery,child:const Text('Esqueci minha senha')),
+            if (CarroCloud.oauthReady) FilledButton.tonal(onPressed:busy?null:()=>run(() async {
+              await automation.openOAuth();
+              if (mounted) setState(()=>message='Conclua o acesso no navegador.');
+            }),child:const Text('Continuar com Google')),
+          ] else ...[
+            TextField(controller:code,enabled:!busy,keyboardType:TextInputType.number,
+              decoration:const InputDecoration(labelText:'Código recebido por e-mail',border:OutlineInputBorder())),
+            FilledButton(onPressed:busy?null:verifyCode,child:Text(recovery?'Redefinir senha':'Confirmar e-mail')),
+            TextButton(onPressed:busy?null:()=>run(() async {
+              if (recovery) { await cloud.requestRecovery(challengeEmail!); }
+              else { await cloud.resendSignup(challengeEmail!); }
+              if (mounted) setState(()=>message='Confira sua caixa de e-mail.');
+            }),child:const Text('Reenviar')),
+            TextButton(onPressed:busy?null:()=>setState(() {challengeEmail=null;recovery=false;code.clear();password.clear();}),child:const Text('Voltar')),
+          ],
+          TextButton(onPressed: busy ? null : () => run(() async { await automation.signOut(); if (mounted) setState(() { backups=[]; shared=[]; }); }),
             child: const Text('Limpar sessão deste aparelho')),
         ] else ...[
           Text(cloud.email ?? 'Conta conectada', style: Theme.of(context).textTheme.titleLarge),
@@ -272,12 +403,14 @@ class _CloudPageState extends State<CloudPage> {
           Wrap(spacing: 8,runSpacing: 8,children:[
             OutlinedButton(onPressed: busy ? null : () => run(refresh), child: const Text('Atualizar lista')),
             TextButton(onPressed: busy ? null : () => run(() async {
-              await cloud.signOut(); if (mounted) setState(() { backups=[]; shared=[]; });
+              await automation.signOut(); if (mounted) setState(() { backups=[]; shared=[]; });
             }), child: const Text('Sair da conta')),
           ]),
           const Divider(),
           Text('Backups na nuvem', style: Theme.of(context).textTheme.titleLarge),
-          const Text('Até três cópias de 6 MB, criptografadas por senha. Envio e restauração manuais.'),
+          const Text('Até três cópias de 6 MB, criptografadas por senha. A restauração é sempre confirmada.'),
+          SwitchListTile(title: const Text('Backup automático'), value: automation.automaticBackup, onChanged: busy?null:toggleBackup),
+          const Text('Envio em uso, ao reabrir ou voltar à conexão. Não funciona com o app encerrado.'),
           const SizedBox(height: 8),
           FilledButton(onPressed: busy ? null : upload, child: const Text('Enviar backup')),
           for (final b in backups) Card(child: ListTile(
@@ -291,7 +424,7 @@ class _CloudPageState extends State<CloudPage> {
             }))),
           const Divider(),
           Text('Garagem compartilhada', style: Theme.of(context).textTheme.titleLarge),
-          const Text('Receba e publique versões manualmente. Compartilhe somente com alguém de confiança.'),
+          const Text('Compartilhe somente com alguém de confiança. Receba a primeira versão e ative a sincronização por veículo.'),
           const SizedBox(height: 8),
           TextField(controller: member, enabled: !busy, decoration: const InputDecoration(labelText:'ID da outra Conta Miau',border:OutlineInputBorder())),
           const SizedBox(height: 8),
@@ -300,17 +433,21 @@ class _CloudPageState extends State<CloudPage> {
             crossAxisAlignment:CrossAxisAlignment.start,children:[
               Text(validateShared(row['payload'],row['vehicle_id'] as String).active!.name,style:Theme.of(context).textTheme.titleMedium),
               Text('Versão ${row['revision']}'),
+              if (automation.shareStatus[row['id']] != null) Text(automation.shareStatus[row['id']]!),
+              SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Sincronização automática'), value: automation.automaticShares.contains(row['id']), onChanged: busy?null:(v)=>toggleSharing(row['id'] as String,v)),
               Wrap(spacing:8,runSpacing:8,children:[
                 OutlinedButton(onPressed:busy?null:()=>pull(row),child:const Text('Receber')),
                 FilledButton.tonal(onPressed:busy?null:()=>push(row),child:const Text('Publicar')),
+                OutlinedButton(onPressed:busy?null:()=>resolve(row['id'] as String),child:const Text('Resolver conflito')),
                 if (row['owner_id']==cloud.userId) TextButton(onPressed:busy?null:()=>run(()async{
                   final yes=await confirm('Revogar compartilhamento?','A outra conta perde o acesso à nuvem. Cópias já recebidas não são apagadas.','Revogar');
                   if (!mounted || !yes) return;
-                  await cloud.revoke(row['id'] as String); await refresh();
+                  await cloud.revoke(row['id'] as String); await automation.setSharing(row['id'] as String,false); await refresh();
                 }),child:const Text('Revogar')),
               ]),
             ]))),
         ],
+        if (automation.status!=null) Padding(padding:const EdgeInsets.only(top:12),child:Text(automation.status!)),
         if (busy) const Padding(padding:EdgeInsets.only(top:16),child:LinearProgressIndicator()),
         if (message!=null) Padding(padding:const EdgeInsets.only(top:12),child:Text(message!)),
       ],
