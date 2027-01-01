@@ -4,7 +4,12 @@ set -euo pipefail
 if [[ "$BUILD_NEW" == true ]]; then
   test -s out/miau-carro.apk
   test -s out/version.json
-  gh release create "$TAG" --target "$GITHUB_SHA" --draft --title "Miau Carro $VERSION" \
+  if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+    git tag "$TAG" "$GITHUB_SHA"
+    git push origin "refs/tags/$TAG"
+  fi
+  test "$(git rev-list -n 1 "$TAG")" = "$GITHUB_SHA"
+  gh release create "$TAG" --verify-tag --draft --title "Miau Carro $VERSION" \
     --notes "Atualização Android do Miau Carro. Veja as alterações do commit associado." \
     out/miau-carro.apk out/miau-carro.apk.sha256 out/version.json
 fi

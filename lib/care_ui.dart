@@ -143,6 +143,7 @@ class _CarePanelState extends State<CarePanel> {
               OutlinedButton.icon(onPressed: g.busy ? null : () => open(CareHistory(garage: g, vehicle: vehicle)),
                 icon: const Icon(Icons.history), label: const Text('Histórico')),
             ]),
+            if (tasks.isNotEmpty && ReminderBridge.supported) const ReminderSettings(),
             const SizedBox(height: 12),
             if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
             if (tasks.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 16),
@@ -296,7 +297,7 @@ class _CareFormState extends State<CareForm> {
       if (!mounted) return;
       setState(() => saving = false);
       Navigator.of(context).pop();
-      await ReminderBridge.refresh();
+
     } catch (_) {
       if (mounted) setState(() { saving = false; error = 'Não foi possível salvar. Seus campos foram mantidos.'; });
     }
@@ -343,11 +344,12 @@ class _CareFormState extends State<CareForm> {
       numeric(firstKm, 'Km do próximo vencimento (opcional)', 19999998, allowZero: true),
       const Text('Quando ambos estiverem ativos, o primeiro limite atingido gera a pendência. O aplicativo não mede a quilometragem automaticamente.'),
       const SizedBox(height: 12),
+      const SizedBox(height: 16),
       Text('Avisos', style: Theme.of(context).textTheme.titleMedium),
       const SizedBox(height: 8),
       DropdownButtonFormField<int>(initialValue: leadDays, isExpanded: true,
         decoration: const InputDecoration(labelText: 'Antecedência em dias', border: OutlineInputBorder()),
-        items: [for (final d in [0, 1, 3, 7, 14, 30]) DropdownMenuItem(value: d, child: Text(d == 0 ? 'No vencimento' : '$d dias'))],
+        items: [for (final d in ({0, 1, 3, 7, 14, 30, leadDays}.toList()..sort())) DropdownMenuItem(value: d, child: Text(d == 0 ? 'No vencimento' : '$d dias'))],
         onChanged: saving ? null : (v) { if (v != null) setState(() => leadDays = v); }),
       const SizedBox(height: 8),
       OutlinedButton(onPressed: saving ? null : () async {

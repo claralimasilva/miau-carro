@@ -20,13 +20,13 @@ public final class MainActivity extends FlutterActivity {
         readDestination(getIntent());
     }
     private void readDestination(Intent intent) {
-        if (intent != null && intent.hasExtra(CareAlarm.EXTRA)) {
+        if (intent != null && intent.hasExtra(CareAlarm.EXTRA) && intent.getData() != null && "miaucarro".equals(intent.getData().getScheme())) {
             destination = intent.getStringExtra(CareAlarm.EXTRA);
             intent.removeExtra(CareAlarm.EXTRA);
             if (reminders != null) reminders.invokeMethod("destinationReady", null);
         }
     }
-    @Override protected void onNewIntent(Intent intent) {
+    @Override public void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
         readDestination(intent);

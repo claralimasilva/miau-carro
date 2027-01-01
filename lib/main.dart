@@ -9,6 +9,8 @@ import 'reminders.dart';
 import 'app_update.dart';
 import 'dart:async';
 
+final _routeObserver = RouteObserver<ModalRoute<dynamic>>();
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(MiauCarro(storage: SqliteGarageStorage()));
@@ -32,6 +34,7 @@ class _MiauCarroState extends State<MiauCarro> {
     locale: const Locale('pt', 'BR'), supportedLocales: const [Locale('pt', 'BR')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     theme: miauTheme(Brightness.light), darkTheme: miauTheme(Brightness.dark),
+    navigatorObservers: [_routeObserver],
     home: UpdateNotice(child: GarageScreen(garage: garage)),
   );
 }
@@ -42,14 +45,25 @@ class GarageScreen extends StatefulWidget {
   @override
   State<GarageScreen> createState() => _GarageScreenState();
 }
-class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver {
+class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver, RouteAware {
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     g.addListener(onGarageChanged);
+    if (ReminderBridge.supported) ReminderBridge.channel.setMethodCallHandler((call) async {
+      if (call.method == 'destinationReady' && mounted) await handleReminder();
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) unawaited(handleReminder()); });
   }
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != null) _routeObserver.subscribe(this, route);
+  }
+  @override
+  void didPopNext() { WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) unawaited(handleReminder()); }); }
   GarageSnapshot? _lastSnapshot;
   void onGarageChanged() {
     if (!g.busy && !g.loadFailed && g.snapshot != null && !identical(_lastSnapshot, g.snapshot)) {
@@ -64,9 +78,10 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
     _routingReminder = true;
     try {
       final dest = await ReminderBridge.takeDestination();
-      if (!mounted || dest == null || g.busy || g.snapshot == null) return;
+      if (!mounted || dest == null || g.busy || g.snapshot == null || ModalRoute.of(context)?.isCurrent != true) return;
       final vehicleId = dest['vehicleId'];
       if (!g.snapshot!.vehicles.any((v) => v.id == vehicleId)) return;
+      if (dest['taskId'] != 'odometer' && !g.snapshot!.careTasks.any((t) => t.vehicleId == vehicleId && t.id == dest['taskId'] && t.revision == dest['revision'] && !t.archived && !t.isSnoozed(DateTime.now()))) return;
       if (g.snapshot!.activeId != vehicleId) await g.select(vehicleId as String);
       if (!mounted) return;
       final v = g.snapshot!.active!;
@@ -88,7 +103,7 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
     finally { _routingReminder = false; }
   }
   @override
-  void dispose() { g.removeListener(onGarageChanged); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
+  void dispose() { _routeObserver.unsubscribe(this); if (ReminderBridge.supported) ReminderBridge.channel.setMethodCallHandler(null); g.removeListener(onGarageChanged); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) { setState(() {}); unawaited(ReminderBridge.refresh()); unawaited(handleReminder()); }
@@ -183,7 +198,7 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
           ]) : CarePanel(key: ValueKey(active.id), garage: g, vehicle: active)) : ListView(key: const PageStorageKey('ajustes'), padding: const EdgeInsets.all(16), children: const [
             ReminderSettings(), UpdateSettings(),
             ListTile(title: Text('Armazenamento local'), subtitle: Text('Sem login, sincronização ou envio de dados nesta versão.')),
-            ListTile(title: Text('Sobre'), subtitle: Text('Miau Carro 0.2.0 · Batch 2 (em desenvolvimento)\nDesenvolvido por: Clara Cavalcante')),
+            ListTile(title: Text('Sobre'), subtitle: Text('Miau Carro · Cuidados preventivos\nDesenvolvido por: Clara Cavalcante')),
           ])),
       ])), bottomNavigationBar: NavigationBar(selectedIndex: tab, onDestinationSelected: (i) => setState(() => tab = i), destinations: const [
         NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Início'), NavigationDestination(icon: Icon(Icons.directions_car_outlined), label: 'Garagem'), NavigationDestination(icon: Icon(Icons.build_outlined), label: 'Cuidados'), NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Ajustes')]),

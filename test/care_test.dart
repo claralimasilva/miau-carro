@@ -10,6 +10,36 @@ CareTask task({String id = 't', String vehicleId = 'a', int revision = 0}) =>
       dueKm: 5000, revision: revision);
 
 void main() {
+  test('snooze does not alter deadline; completion clears it', () {
+    final t = CareTask(id: 't', vehicleId: 'a', title: 'Óleo',
+      intervalDays: 7, dueDay: '2027-01-01', category: 'review',
+      leadDays: 1, reminderMinute: 660);
+    final delayed = t.snooze(DateTime(2027, 1, 1), 3);
+    expect(delayed.dueDay, t.dueDay);
+    expect(delayed.isSnoozed(DateTime(2027, 1, 3)), isTrue);
+    expect(delayed.isSnoozed(DateTime(2027, 1, 4)), isFalse);
+    expect(delayed.status(DateTime(2027, 1, 3), null), CareStatus.due);
+    final next = CareTask.fromJson(delayed.toJson()).afterCompletion(DateTime(2027, 1, 3), null);
+    expect(next.snoozedUntilDay, isNull);
+    expect(next.dueDay, '2027-01-10');
+    expect(next.category, 'review');
+    expect(next.leadDays, 1);
+    expect(next.reminderMinute, 660);
+  });
+  test('snooze persists without a completion record and rejects old revision', () async {
+    final store = MemoryGarage();
+    final g = GarageController(store);
+    await g.load();
+    await g.save(v('a'), editing: false);
+    await g.saveCare(task());
+    await g.snoozeCare('t', 0, 3, now: DateTime(2027, 1, 1));
+    await expectLater(g.snoozeCare('t', 0, 1), throwsStateError);
+    final saved = await store.read();
+    expect(saved.careHistory, isEmpty);
+    expect(saved.careTasks.single.snoozedUntilDay, '2027-01-04');
+    expect(saved.careTasks.single.dueDay, '2027-01-08');
+    g.dispose();
+  });
   test('either limit wins; unknown odometer is not OK', () {
     final t = task();
     expect(t.status(DateTime(2027, 1, 1), 5000), CareStatus.due);

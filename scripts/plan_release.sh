@@ -50,7 +50,7 @@ then
   echo 'build=false' >> "$GITHUB_OUTPUT"
 else
   # Do not rebuild when another run already tagged this SHA.
-  if [[ -n "$(git tag --points-at "$GITHUB_SHA" --list 'v[0-9]*')" ]]; then
+  if [[ -n "$(git tag --points-at "$GITHUB_SHA" --list 'v[0-9]*' | grep -Fxv "$tag" || true)" ]]; then
     echo "::error::Existing tag on this commit requires release recovery; refusing another build"; exit 1
   fi
   echo 'build=true' >> "$GITHUB_OUTPUT"
