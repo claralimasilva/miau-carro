@@ -11,8 +11,8 @@ import 'records.dart';
 class RecordFilesBridge {
   static const _channel = MethodChannel('br.com.miau.carro/record_files');
   static bool get supported => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
-  static Future<RecordAttachment?> pick() async {
-    final data = await _channel.invokeMapMethod<String, dynamic>('pick');
+  static Future<RecordAttachment?> pick({bool pdfOnly = false}) async {
+    final data = await _channel.invokeMapMethod<String, dynamic>(pdfOnly ? 'pickPdf' : 'pick');
     return data == null ? null : RecordAttachment.fromJson(data);
   }
   static Future<void> open(RecordAttachment file) =>
@@ -86,7 +86,7 @@ class _RecordsPageState extends State<RecordsPage> {
     final selected = vehicle;
     final now = DateTime.now();
     final items = (snapshot?.records ?? const <VehicleRecord>[]).where((r) =>
-      r.kind == kind && (r.vehicleId == selected?.id || (kind == 'document' && r.vehicleId == null))).toList()
+      !r.isManual && r.kind == kind && (r.vehicleId == selected?.id || (kind == 'document' && r.vehicleId == null))).toList()
       ..sort((a,b) {
         if (kind == 'document') {
           if (a.renewed != b.renewed) return a.renewed ? 1 : -1;
@@ -159,7 +159,8 @@ class _RecordsPageState extends State<RecordsPage> {
 
 class RecordForm extends StatefulWidget {
   const RecordForm({super.key, required this.garage, required this.kind,
-    this.vehicle, this.item, this.personal = false});
+    this.vehicle, this.item, this.personal = false, this.emergency = false});
+  final bool emergency;
   final GarageController garage;
   final String kind;
   final Vehicle? vehicle;
@@ -190,7 +191,7 @@ class _RecordFormState extends State<RecordForm> {
     final item = widget.item;
     id = item?.id ?? const Uuid().v4();
     docKind = item?.documentKind ?? (widget.personal ? 'cnh' : 'ipva');
-    title = TextEditingController(text: item?.title ?? (document ? documentKinds[docKind] : ''));
+    title = TextEditingController(text: item?.title ?? (document ? documentKinds[docKind] : widget.emergency && trip ? 'Checklist de emergência' : ''));
     notes = TextEditingController(text: item?.notes);
     workshop = TextEditingController(text: item?.workshop);
     parts = TextEditingController(text: item?.parts);
@@ -203,7 +204,7 @@ class _RecordFormState extends State<RecordForm> {
     leadDays = item?.leadDays ?? 15;
     minute = item?.reminderMinute ?? 480;
     attachments = [...?item?.attachments];
-    checks = item != null ? [...item.checks] : trip ? defaultTripChecks(motorcycle: widget.vehicle?.kind == 'motorcycle') : [];
+    checks = item != null ? [...item.checks] : trip ? (widget.emergency ? emergencyTripChecks(motorcycle: widget.vehicle?.kind == 'motorcycle') : defaultTripChecks(motorcycle: widget.vehicle?.kind == 'motorcycle')) : [];
   }
   @override void dispose() {
     for (final c in [title, notes, workshop, parts, km, cost, customCheck]) { c.dispose(); }

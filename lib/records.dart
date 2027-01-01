@@ -61,6 +61,18 @@ List<TripCheck> defaultTripChecks({required bool motorcycle}) => [
   TripCheck(id: 'assistance', label: 'Contatos de assistência e itens de emergência'),
 ];
 
+const manualDocumentKinds = {'manual', 'manual-note'};
+
+List<TripCheck> emergencyTripChecks({required bool motorcycle}) => [
+  TripCheck(id: 'safe', label: 'Planejar como parar em segurança e chamar assistência'),
+  TripCheck(id: 'contact', label: 'Contatos da seguradora, guincho e assistência'),
+  TripCheck(id: 'documents', label: 'Documentos e contato de emergência acessíveis'),
+  TripCheck(id: 'phone', label: 'Celular carregado e cabo ou carregador'),
+  TripCheck(id: 'visibility', label: 'Itens de sinalização e visibilidade exigidos ou adequados'),
+  TripCheck(id: 'repair', label: motorcycle ? 'Kit de reparo adequado à motocicleta' : 'Estepe ou kit de reparo conforme o manual'),
+  TripCheck(id: 'route', label: 'Compartilhar rota e pontos de parada com pessoa de confiança'),
+];
+
 class VehicleRecord {
   VehicleRecord({
     required this.id, required this.kind, required this.title, required this.day,
@@ -82,9 +94,14 @@ class VehicleRecord {
       throw const FormatException('Registro inválido');
     }
     if (kind == 'document') {
-      if (!documentKinds.containsKey(documentKind) || (documentKind == 'cnh') != (vehicleId == null) ||
+      if ((!documentKinds.containsKey(documentKind) && !manualDocumentKinds.contains(documentKind)) || (documentKind == 'cnh') != (vehicleId == null) ||
           leadDays < 0 || leadDays > 90 || reminderMinute < 0 || reminderMinute > 1439) {
         throw const FormatException('Documento inválido');
+      }
+      if (manualDocumentKinds.contains(documentKind) &&
+          (!renewed || vehicleId == null ||
+            (documentKind == 'manual' ? attachments.length != 1 || attachments.single.mime != 'application/pdf' : attachments.isNotEmpty || notes.trim().isEmpty))) {
+        throw const FormatException('Manual ou anotação inválida');
       }
     } else if (vehicleId == null || documentKind != null || renewed) {
       throw const FormatException('Vínculo inválido');
@@ -104,8 +121,9 @@ class VehicleRecord {
   final List<RecordAttachment> attachments;
   final List<TripCheck> checks;
 
+  bool get isManual => kind == 'document' && manualDocumentKinds.contains(documentKind);
   int daysUntil(DateTime now) => parseCivilDay(day).difference(parseCivilDay(civilDay(now))).inDays;
-  bool needsAttention(DateTime now) => kind == 'document' && !renewed && daysUntil(now) <= leadDays;
+  bool needsAttention(DateTime now) => kind == 'document' && !isManual && !renewed && daysUntil(now) <= leadDays;
   VehicleRecord withChecks(List<TripCheck> items) => VehicleRecord(
     id: id, kind: kind, title: title, day: day, vehicleId: vehicleId,
     revision: revision + 1, notes: notes, checks: items);

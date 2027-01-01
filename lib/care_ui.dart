@@ -199,7 +199,8 @@ class _CarePanelState extends State<CarePanel> {
 }
 
 class CareForm extends StatefulWidget {
-  const CareForm({super.key, required this.garage, required this.vehicle, this.task});
+  const CareForm({super.key, required this.garage, required this.vehicle, this.task, this.initialTitle});
+  final String? initialTitle;
   final GarageController garage;
   final Vehicle vehicle;
   final CareTask? task;
@@ -221,12 +222,12 @@ class _CareFormState extends State<CareForm> {
     super.initState();
     final t = widget.task;
     id = t?.id ?? const Uuid().v4();
-    title = TextEditingController(text: t?.title);
+    title = TextEditingController(text: t?.title ?? widget.initialTitle);
     days = TextEditingController(text: t?.intervalDays?.toString());
     km = TextEditingController(text: t?.intervalKm?.toString());
     firstKm = TextEditingController(text: t?.dueKm?.toString());
     firstDay = t?.dueDay ?? civilDay(DateTime.now());
-    category = t?.category ?? 'check';
+    category = t?.category ?? (widget.initialTitle == null ? 'check' : 'review');
     leadDays = t?.leadDays ?? 3;
     reminderMinute = t?.reminderMinute ?? 480;
   }
@@ -308,6 +309,7 @@ class _CareFormState extends State<CareForm> {
     appBar: AppBar(title: Text(widget.task == null ? 'Novo cuidado' : 'Editar lembrete')),
     body: SafeArea(child: Form(key: form, child: ListView(padding: const EdgeInsets.all(16), children: [
       Text(widget.vehicle.name, style: Theme.of(context).textTheme.titleMedium),
+      if (widget.initialTitle != null && widget.task == null) const Padding(padding: EdgeInsets.only(top: 12), child: Text('Confirme o intervalo e o vencimento no manual da versão exata do veículo. Nenhum intervalo foi definido automaticamente.')),
       if (widget.task == null) ...[
         const SizedBox(height: 12),
         const Text('Sugestões de verificações. Ajuste os intervalos ao manual e às condições de uso.'),
