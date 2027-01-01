@@ -4,7 +4,7 @@ begin;
 create table public.miau_carro_backups (
   id uuid primary key,
   owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default clock_timestamp(),
   ciphertext text not null check (length(ciphertext) between 64 and 8388700)
 );
 create index miau_carro_backups_owner on public.miau_carro_backups(owner_id,created_at desc);
@@ -69,4 +69,33 @@ end $$;
 create trigger carro_shared_revision before update on public.miau_carro_shared
   for each row execute function public.miau_carro_shared_revision();
 revoke all on function public.miau_carro_shared_revision() from public,anon,authenticated;
+
+-- Keep retention even for direct REST inserts.
+create function public.miau_carro_backup_lock() returns trigger language plpgsql security invoker set search_path='' as $body$
+begin
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(new.owner_id::text,48051));
+  return new;
+end $body$;
+create trigger carro_backup_lock before insert on public.miau_carro_backups for each row execute function public.miau_carro_backup_lock();
+create function public.miau_carro_backup_trim() returns trigger language plpgsql security invoker set search_path='' as $body$
+begin
+  delete from public.miau_carro_backups where owner_id=new.owner_id and id in (
+    select id from public.miau_carro_backups where owner_id=new.owner_id order by created_at desc,id desc offset 3
+  );
+  return new;
+end $body$;
+create trigger carro_backup_trim after insert on public.miau_carro_backups for each row execute function public.miau_carro_backup_trim();
+revoke all on function public.miau_carro_backup_lock() from public,anon,authenticated;
+revoke all on function public.miau_carro_backup_trim() from public,anon,authenticated;
+create function public.miau_carro_share_limit() returns trigger language plpgsql security invoker set search_path='' as $body$
+begin
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(new.owner_id::text,48052));
+  if (select count(*) from public.miau_carro_shared where owner_id=new.owner_id)>=20 then
+    raise exception 'sharing limit';
+  end if;
+  return new;
+end $body$;
+create trigger carro_share_limit before insert on public.miau_carro_shared for each row execute function public.miau_carro_share_limit();
+revoke all on function public.miau_carro_share_limit() from public,anon,authenticated;
+
 commit;
