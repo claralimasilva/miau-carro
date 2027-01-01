@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'garage.dart';
+import 'backup.dart';
 import 'records.dart';
 
 class CloudFailure implements Exception {
@@ -26,7 +27,7 @@ class CarroCloud {
       '093ea7f5-4a7c-493a-9030-93d99788a374','0b32242d-e75f-4542-b510-eb990b29db16'].contains(oauthClientId.toLowerCase());
   static const oauthPending='miau_carro_oauth_pending';
   static const sessionKey='miau_carro_session_v1';
-  static const cloudLimit=6*1024*1024;
+  static const cloudLimit=BackupSize.cloudLimit;
   final FlutterSecureStorage storage=const FlutterSecureStorage();
   final HttpClient _http=HttpClient()..connectionTimeout=const Duration(seconds:12);
   Map<String,dynamic>? _session;
@@ -265,7 +266,7 @@ class CarroCloud {
     return (data as List).cast<Map<String,dynamic>>();
   }
   Future<void> uploadBackup(String id,Uint8List bytes) async {
-    if (bytes.length>cloudLimit) throw const CloudFailure('Backup maior que 6 MB. Use o arquivo local.');
+    if (bytes.length>cloudLimit) throw const CloudFailure('Backup maior que 6 MiB. Use o arquivo local.');
     await _rest('POST','rpc/miau_carro_save_backup',body:{'p_id':id,'p_ciphertext':base64Encode(bytes)});
   }
   Future<Uint8List> downloadBackup(String id) async {

@@ -249,7 +249,12 @@ class CloudAutomation extends ChangeNotifier with WidgetsBindingObserver {
     final last=raw==null?null:jsonDecode(raw) as Map<String,dynamic>;
     final at=DateTime.tryParse(last?['at']?.toString()??'');
     if (last?['hash']==hash || (at!=null && !DateTime.now().difference(at).isNegative && DateTime.now().difference(at)<const Duration(hours:24))) return;
-    final bytes=await codec.encode(snapshot,secret);
+    final reason=BackupSize.fromSnapshot(snapshot).blockingReason(BackupSize.cloudLimit);
+    if (reason!=null) {
+      status='Backup automático pausado: $reason';
+      return;
+    }
+    final bytes=await codec.encode(snapshot,secret,limit:BackupSize.cloudLimit);
     if (_disposed || !_foreground) return;
     await cloud.uploadBackup(const Uuid().v4(),bytes);
     await cloud.storage.write(key:_key('last_backup'),value:jsonEncode({'hash':hash,'at':DateTime.now().toUtc().toIso8601String()}));

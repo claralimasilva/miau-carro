@@ -67,6 +67,46 @@ Future<bool> confirmRestore(BuildContext context, GarageSnapshot snapshot) async
       FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Restaurar backup'))],
   )) ?? false;
 
+/// One compact status and action group; recalculated when garage changes.
+class BackupCapacity extends StatelessWidget {
+  const BackupCapacity({super.key, required this.garage, required this.limit, required this.actions});
+  final GarageController garage;
+  final int limit;
+  final Widget Function(bool fits) actions;
+  @override Widget build(BuildContext context) => ListenableBuilder(
+    listenable: garage, builder: (context, _) {
+      final snapshot = garage.snapshot;
+      if (snapshot == null || garage.loadFailed) {
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('Tamanho indisponível. Carregue a garagem antes de criar uma cópia.'),
+          actions(false),
+        ]);
+      }
+      final size = BackupSize.fromSnapshot(snapshot);
+      final reason = size.blockingReason(limit);
+      final color = Theme.of(context).colorScheme;
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Tamanho estimado: ${BackupSize.formatBytes(size.totalBytes)} de ${BackupSize.formatBytes(limit)}',
+          style: Theme.of(context).textTheme.titleSmall),
+        const SizedBox(height: 4),
+        Text('${size.attachmentCount} anexo(s) · ${BackupSize.formatBytes(size.attachmentBytes)} em arquivos'),
+        const SizedBox(height: 8),
+        LinearProgressIndicator(value: (size.totalBytes / limit).clamp(0.0, 1.0).toDouble(),
+          color: reason == null ? null : color.error, semanticsLabel: 'Ocupação do limite do backup'),
+        if (reason != null) ...[
+          const SizedBox(height: 8),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(Icons.warning_amber_rounded, color: color.error),
+            const SizedBox(width: 8),
+            Expanded(child: Text(reason, style: TextStyle(color: color.error))),
+          ]),
+        ],
+        const SizedBox(height: 12),
+        actions(reason == null && !garage.busy),
+      ]);
+    });
+}
+
 class BackupPage extends StatefulWidget {
   const BackupPage({super.key, required this.garage, required this.automation});
   final GarageController garage;
@@ -81,13 +121,15 @@ class _BackupPageState extends State<BackupPage> {
     if (busy || widget.garage.busy || widget.garage.loadFailed || widget.garage.snapshot == null) return;
     setState(() { busy = true; message = null; });
     try { await widget.automation.exclusive(action); }
-    catch (_) { if (mounted) setState(() => message = 'Não foi possível concluir. Confira a senha, o arquivo e o limite de 24 MB. Os registros atuais foram preservados se a restauração não foi confirmada.'); }
+    on BackupCapacityFailure catch (e) { if (mounted) setState(() => message = e.message); }
+    catch (_) { if (mounted) setState(() => message = 'Não foi possível concluir. Confira a senha, o arquivo e o limite de 24 MiB. Os registros atuais foram preservados se a restauração não foi confirmada.'); }
     finally { if (mounted) setState(() => busy = false); }
   }
   Future<void> export() => run(() async {
+    final snapshot = widget.garage.snapshot!;
+    BackupSize.fromSnapshot(snapshot).requireFits(BackupSize.localLimit);
     final password = await backupPassword(context, create: true);
     if (password == null || !mounted) return;
-    final snapshot = widget.garage.snapshot!;
     final bytes = await codec.encode(snapshot, password);
     if (!mounted) return;
     final saved = await codec.saveFile(bytes);
@@ -114,10 +156,11 @@ class _BackupPageState extends State<BackupPage> {
     body: SafeArea(child: ListView(padding: const EdgeInsets.all(16), children: [
       Text('Cópia local', style: Theme.of(context).textTheme.titleLarge),
       const SizedBox(height: 8),
-      const Text('Inclui veículos, cuidados, gastos, documentos, histórico e anexos. Funciona sem login e sem internet. Limite de 24 MB por arquivo. Guarde a senha e a cópia em local seguro.'),
+      const Text('Inclui veículos, cuidados, gastos, documentos, histórico e anexos. Funciona sem login e sem internet. Limite de 24 MiB por arquivo. Guarde a senha e a cópia em local seguro.'),
       const SizedBox(height: 16),
-      FilledButton.icon(onPressed: busy ? null : export, icon: const Icon(Icons.save_alt),
-        label: const Text('Exportar backup')),
+      BackupCapacity(garage: widget.garage, limit: BackupSize.localLimit,
+        actions: (fits) => FilledButton.icon(onPressed: busy || !fits ? null : export,
+          icon: const Icon(Icons.save_alt), label: const Text('Exportar backup'))),
       const SizedBox(height: 8),
       OutlinedButton.icon(onPressed: busy ? null : restore, icon: const Icon(Icons.restore),
         label: const Text('Restaurar de arquivo')),
@@ -174,6 +217,7 @@ class _CloudPageState extends State<CloudPage> {
     if (busy) return;
     setState(() { _manualBusy = true; message = null; });
     try { await automation.exclusive(action); }
+    on BackupCapacityFailure catch (e) { if (mounted) setState(() => message = e.message); }
     on CloudFailure catch (e) { if (mounted) setState(() => message = e.message); }
     catch (_) { if (mounted) setState(() => message = 'Não foi possível concluir. Os dados locais permanecem disponíveis.'); }
     finally { if (mounted) setState(() => _manualBusy = false); automation.schedule(immediate: true); }
@@ -238,6 +282,9 @@ class _CloudPageState extends State<CloudPage> {
       await automation.setBackup(null);
       return;
     }
+    final snapshot = widget.garage.snapshot;
+    if (snapshot == null || widget.garage.loadFailed || widget.garage.busy) throw const CloudFailure('Garagem indisponível.');
+    BackupSize.fromSnapshot(snapshot).requireFits(BackupSize.cloudLimit);
     final yes=await confirm('Ativar backup automático?',
       'A senha ficará protegida no armazenamento seguro deste aparelho. A cópia criptografada incluirá documentos e anexos. O envio ocorre ao abrir e usar o aplicativo, quando houver alteração, no máximo uma vez a cada 24 horas. Guarde a senha para restaurar em outro dispositivo.',
       'Ativar backup');
@@ -271,9 +318,10 @@ class _CloudPageState extends State<CloudPage> {
   Future<void> upload() => run(() async {
     final snapshot = widget.garage.snapshot;
     if (snapshot == null || widget.garage.busy || widget.garage.loadFailed) throw const CloudFailure('Garagem indisponível.');
+    BackupSize.fromSnapshot(snapshot).requireFits(BackupSize.cloudLimit);
     final secret = await backupPassword(context, create: true);
     if (!mounted || secret == null) return;
-    final bytes = await codec.encode(snapshot, secret);
+    final bytes = await codec.encode(snapshot, secret, limit: BackupSize.cloudLimit);
     await cloud.uploadBackup(const Uuid().v4(), bytes);
     await refresh();
     if (mounted) setState(() => message = 'Backup criptografado enviado.');
@@ -419,11 +467,16 @@ class _CloudPageState extends State<CloudPage> {
           ]),
           const Divider(),
           Text('Backups na nuvem', style: Theme.of(context).textTheme.titleLarge),
-          const Text('Até três cópias de 6 MB, criptografadas por senha. A restauração é sempre confirmada.'),
-          SwitchListTile(title: const Text('Backup automático'), value: automation.automaticBackup, onChanged: busy?null:toggleBackup),
-          const Text('Envio em uso, ao reabrir ou voltar à conexão. Não funciona com o app encerrado.'),
+          const Text('Até três cópias de 6 MiB, criptografadas por senha. A restauração é sempre confirmada.'),
           const SizedBox(height: 8),
-          FilledButton(onPressed: busy ? null : upload, child: const Text('Enviar backup')),
+          BackupCapacity(garage: widget.garage, limit: BackupSize.cloudLimit, actions: (fits) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SwitchListTile(title: const Text('Backup automático'), value: automation.automaticBackup,
+                onChanged: busy || (!fits && !automation.automaticBackup) ? null : toggleBackup),
+              const Text('Envio em uso, ao reabrir ou voltar à conexão. Não funciona com o app encerrado.'),
+              const SizedBox(height: 8),
+              FilledButton(onPressed: busy || !fits ? null : upload, child: const Text('Enviar backup')),
+            ])),
           for (final b in backups) Card(child: ListTile(
             title: Text(DateTime.tryParse(b['created_at'] as String)?.toLocal().toString().split('.').first ?? 'Backup'),
             onTap: busy ? null : () => download(b['id'] as String),

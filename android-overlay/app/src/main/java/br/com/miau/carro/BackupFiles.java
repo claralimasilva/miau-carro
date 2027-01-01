@@ -15,6 +15,7 @@ import org.json.*;
 final class BackupFiles {
     static final int MAX = 24 * 1024 * 1024;
     private static final int ROUNDS = 600000;
+    private static final int ENVELOPE_BYTES = 48;
     private static final byte[] MAGIC = new byte[]{'M','C','B','1'};
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private final MainActivity activity;
@@ -105,8 +106,9 @@ final class BackupFiles {
         if (snapshot == null) throw new IOException("Snapshot");
         byte[] json = snapshot.getBytes(StandardCharsets.UTF_8);
         Map<String,Integer> refs = references(snapshot);
-        long size = 8L + json.length;
-        for (Map.Entry<String,Integer> ref : refs.entrySet()) size += 128L + ref.getValue();
+        // IDs are validated ASCII; writeUTF prefixes their length in two bytes.
+        long size = ENVELOPE_BYTES + 8L + json.length;
+        for (Map.Entry<String,Integer> ref : refs.entrySet()) size += 2L + ref.getKey().length() + 4L + ref.getValue();
         if (size > MAX || json.length > 4 * 1024 * 1024) throw new IOException("Backup too big");
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(buf);
