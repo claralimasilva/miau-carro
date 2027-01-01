@@ -74,12 +74,12 @@ void main() {
     final automation = CloudAutomation(garage);
     await tester.pumpWidget(MaterialApp(home: BackupPage(garage: garage, automation: automation)));
     await tester.pumpAndSettle();
-    final button = find.widgetWithText(FilledButton, 'Exportar backup');
+    final button = find.ancestor(of: find.text('Exportar backup'), matching: find.byWidgetPredicate((w) => w is FilledButton));
     expect(button, findsOneWidget);
     expect(tester.widget<FilledButton>(button).onPressed, isNull);
     expect(find.textContaining('Backup acima do limite'), findsOneWidget);
     expect(find.text('Proteger backup'), findsNothing);
-    final restore = find.widgetWithText(OutlinedButton, 'Restaurar de arquivo');
+    final restore = find.ancestor(of: find.text('Restaurar de arquivo'), matching: find.byWidgetPredicate((w) => w is OutlinedButton));
     await tester.scrollUntilVisible(restore, 150);
     expect(tester.widget<OutlinedButton>(restore).onPressed, isNotNull);
     await tester.pumpWidget(const SizedBox());
@@ -95,11 +95,11 @@ void main() {
     final automation = CloudAutomation(garage);
     await tester.pumpWidget(MaterialApp(home: BackupPage(garage: garage, automation: automation)));
     await tester.pumpAndSettle();
-    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton,'Exportar backup')).onPressed, isNull);
+    expect(tester.widget<FilledButton>(find.ancestor(of: find.text('Exportar backup'), matching: find.byWidgetPredicate((w) => w is FilledButton))).onPressed, isNull);
     await garage.restoreSnapshot(fixture([9 * BackupSize.mib]), large.encode());
     await tester.pumpAndSettle();
     expect(find.textContaining('Backup acima do limite'), findsNothing);
-    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton,'Exportar backup')).onPressed, isNotNull);
+    expect(tester.widget<FilledButton>(find.ancestor(of: find.text('Exportar backup'), matching: find.byWidgetPredicate((w) => w is FilledButton))).onPressed, isNotNull);
     await tester.pumpWidget(const SizedBox());
     automation.dispose();
     garage.dispose();
