@@ -1,7 +1,7 @@
 # Batch 4 — documentos, diário mecânico e viagens
 
 ## Escopo
-- Hub Documentos e registros acessível no Início, sem aumentar o número de destinos inferiores. CNH pessoal acessível mesmo sem veículo. IPVA, licenciamento, seguro e outros documentos por veículo; vencimento manual, antecedência e horário, regularizado encerra avisos. Sem consulta fiscal nem data legal inferida.
+- Hub Documentos e registros acessível no Início, sem aumentar o número de destinos inferiores. CNH pessoal acessível mesmo sem veículo. IPVA, licenciamento, seguro e outros documentos por veículo; vencimento explicitamente escolhido, antecedência e horário, regularizado encerra avisos. Sem consulta fiscal nem data legal inferida.
 - Canal Android de documentos, destino validado por ID e revisão, mantém canais anteriores, recebe reinício e mudança de fuso no agendador existente.
 - Diário de problemas com data, sintomas, odômetro opcional e estado pendente/em avaliação/resolvido. Reparos com oficina, peças, serviços, valor de referência e comprovantes. Valor de reparo não entra automaticamente em Gastos; lançar a despesa apenas uma vez.
 - Checklist por viagem com data, itens iniciais conforme carro/moto, itens personalizados, estados pendente/conferido/problema/não aplicável, histórico persistente ao salvar. Não atesta segurança do veículo.

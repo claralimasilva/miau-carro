@@ -14,6 +14,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cadastrar CNH'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Escolher vencimento'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TextButton).last);
+    await tester.pumpAndSettle();
     final scroll = find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first;
     await tester.scrollUntilVisible(find.text('Salvar registro'), 180, scrollable: scroll);
     await tester.tap(find.text('Salvar registro'));

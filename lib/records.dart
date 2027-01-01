@@ -35,7 +35,9 @@ class RecordAttachment {
 class TripCheck {
   TripCheck({required this.id, required this.label, this.state = 'pending'}) {
     if (id.isEmpty || label.trim().isEmpty || label.length > 120 ||
-        !checklistStates.containsKey(state)) throw const FormatException('Item inválido');
+        !checklistStates.containsKey(state)) {
+      throw const FormatException('Item inválido');
+    }
   }
   final String id, label, state;
   TripCheck withState(String value) => TripCheck(id: id, label: label, state: value);

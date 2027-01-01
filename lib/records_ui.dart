@@ -50,7 +50,7 @@ class _RecordsPageState extends State<RecordsPage> {
     try {
       final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
         title: const Text('Excluir registro?'),
-        content: const Text('O registro será removido do histórico. Os gastos registrados separadamente não serão alterados.'),
+        content: const Text('O registro será removido do histórico. Anexos sem vínculo serão limpos posteriormente. Os gastos registrados separadamente não serão alterados.'),
         actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Excluir'))],
       ));
@@ -146,6 +146,7 @@ class _RecordsPageState extends State<RecordsPage> {
             if (item.costCents != null) Text('Valor informado: ${money(item.costCents!)}'),
             if (item.notes.isNotEmpty) Text(item.notes),
             if (item.attachments.isNotEmpty) Text('${item.attachments.length} anexo(s)'),
+            if (item.kind != 'trip') TextButton(onPressed: g.busy ? null : () => edit(item.vehicleId == null ? null : selected, item: item), child: const Text('Ver registro')),
             if (item.kind == 'trip') ...[
               const SizedBox(height: 8),
               OutlinedButton(onPressed: g.busy ? null : () => edit(selected, item: item), child: const Text('Abrir checklist')),
@@ -173,7 +174,7 @@ class _RecordFormState extends State<RecordForm> {
   final customCheck = TextEditingController();
   late final String id;
   late String day, docKind, issueStatus;
-  late bool renewed;
+  late bool renewed, dueChosen;
   late int leadDays, minute;
   late List<RecordAttachment> attachments;
   late List<TripCheck> checks;
@@ -198,6 +199,7 @@ class _RecordFormState extends State<RecordForm> {
     day = item?.day ?? civilDay(DateTime.now());
     issueStatus = item?.status ?? 'open';
     renewed = item?.renewed ?? false;
+    dueChosen = item != null || !document;
     leadDays = item?.leadDays ?? 15;
     minute = item?.reminderMinute ?? 480;
     attachments = [...?item?.attachments];
@@ -213,7 +215,7 @@ class _RecordFormState extends State<RecordForm> {
     final last = document || trip ? DateTime(2200,12,31) : DateTime(now.year, now.month, now.day);
     final value = await showDatePicker(context: context, initialDate: DateTime(d.year,d.month,d.day),
       firstDate: DateTime(1900), lastDate: last);
-    if (mounted && value != null) setState(() => day = civilDay(value));
+    if (mounted && value != null) setState(() { day = civilDay(value); dueChosen = true; });
   }
   Future<void> pickFile() async {
     if (picking || saving || attachments.length >= 5) return;
@@ -237,6 +239,7 @@ class _RecordFormState extends State<RecordForm> {
     ));
   Future<void> save() async {
     if (saving || picking || !form.currentState!.validate()) return;
+    if (document && !dueChosen) { setState(() => error = 'Escolha a data de vencimento.'); return; }
     if (trip && checks.isEmpty) { setState(() => error = 'Inclua pelo menos um item.'); return; }
     setState(() { saving = true; error = null; });
     try {
@@ -276,7 +279,7 @@ class _RecordFormState extends State<RecordForm> {
       ],
       field(title, document ? 'Nome do documento' : trip ? 'Nome da viagem' : issue ? 'Problema observado' : 'Serviço realizado', 120, required: true),
       OutlinedButton.icon(onPressed: saving ? null : pickDate, icon: const Icon(Icons.calendar_today_outlined),
-        label: Text('${document ? 'Vencimento' : 'Data'}: ${displayDay(day)}')),
+        label: Text(document && !dueChosen ? 'Escolher vencimento' : '${document ? 'Vencimento' : 'Data'}: ${displayDay(day)}')),
       const SizedBox(height: 12),
       if (document) ...[
         CheckboxListTile(value: renewed, contentPadding: EdgeInsets.zero,
@@ -306,7 +309,11 @@ class _RecordFormState extends State<RecordForm> {
         TextFormField(controller: km, enabled: !saving, maxLength: 7,
           keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           decoration: const InputDecoration(labelText: 'Odômetro na ocasião (opcional)', border: OutlineInputBorder()),
-          validator: (s) => (s ?? '').isNotEmpty && int.tryParse(s!) == null ? 'Informe o km válido' : null),
+          validator: (s) {
+            if (s == null || s.isEmpty) return null;
+            final value = int.tryParse(s);
+            return value == null || value < 0 || value > 9999999 ? 'Informe o km válido' : null;
+          }),
         const SizedBox(height: 12),
       ],
       if (repair) ...[
@@ -315,8 +322,11 @@ class _RecordFormState extends State<RecordForm> {
         TextFormField(controller: cost, enabled: !saving, maxLength: 12,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: const InputDecoration(labelText: 'Valor de referência (R\$)', border: OutlineInputBorder()),
-          validator: (s) => (s ?? '').isNotEmpty && (parsePositiveDecimal(s!, 2) == null ||
-            parsePositiveDecimal(s, 2)! > 999999999) ? 'Informe um valor válido' : null),
+          validator: (s) {
+            if (s == null || s.isEmpty) return null;
+            final value = parsePositiveDecimal(s, 2);
+            return value == null || value > 999999999 ? 'Informe um valor válido' : null;
+          }),
         const Text('Não gera despesa automaticamente, para evitar dupla contagem.'),
         const SizedBox(height: 12),
       ],

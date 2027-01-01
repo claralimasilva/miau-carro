@@ -89,7 +89,18 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
       if (taskId is String && taskId.startsWith('doc:')) {
         final docs = g.snapshot!.records.where((r) => r.id == taskId.substring(4) && r.kind == 'document' && !r.renewed && r.revision == dest['revision'] && (r.vehicleId ?? '') == vehicleId);
         if (docs.isEmpty) return;
-        await openRecords(docs.first.vehicleId);
+        final doc = docs.first;
+        Vehicle? owner;
+        for (final v in g.snapshot!.vehicles) {
+          if (v.id == doc.vehicleId) { owner = v; break; }
+        }
+        if (doc.vehicleId != null && owner == null) return;
+        opening = true;
+        try {
+          await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) =>
+            RecordForm(garage: g, kind: 'document', item: doc,
+              vehicle: owner, personal: doc.vehicleId == null)));
+        } finally { opening = false; }
         return;
       }
       if (!g.snapshot!.vehicles.any((v) => v.id == vehicleId)) return;
