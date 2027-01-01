@@ -79,7 +79,7 @@ class CarroCloud {
       throw const CloudFailure('Sessão inválida.');
     }
     final user = await _verifiedUser(data['access_token'] as String, oauth: oauth);
-    if (user is! Map<String,dynamic> || user['id'] is! String ||
+    if (user['id'] is! String ||
         (expectedId != null && user['id'] != expectedId)) {
       throw const CloudFailure('Identidade não confirmada.');
     }
@@ -131,7 +131,7 @@ class CarroCloud {
       await _refresh(parsed);
     } else {
       final user = await _verifiedUser(parsed['access_token'] as String, oauth: parsed['oauth_client_id'] != null);
-      if (user is! Map || user['id'] != id) throw const CloudFailure('Identidade não confirmada.');
+      if (user['id'] != id) throw const CloudFailure('Identidade não confirmada.');
       _session = parsed;
     }
   }
