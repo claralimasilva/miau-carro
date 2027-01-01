@@ -173,6 +173,12 @@ class GarageController extends ChangeNotifier {
       snapshot = next;
     } finally { busy = false; _emit(); }
   }
+  /// Explicit full restore, guarded against local changes while a preview was open.
+  Future<void> restoreSnapshot(GarageSnapshot restored, String expectedLocal) => _change((s) {
+    if (s.encode() != expectedLocal) throw StateError('Garagem mudou durante a restauração');
+    return restored;
+  });
+
   Future<void> welcome() => _change((s) => GarageSnapshot(vehicles: s.vehicles,
     activeId: s.activeId, welcomed: true, careTasks: s.careTasks, careHistory: s.careHistory, expenses: s.expenses, records: s.records));
   Future<void> save(Vehicle v, {required bool editing}) => _change((s) {

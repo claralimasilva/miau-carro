@@ -69,6 +69,21 @@ public final class MainActivity extends FlutterActivity {
                 default: result.notImplemented();
             }
         });
+        new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), "br.com.miau.carro/preferences")
+            .setMethodCallHandler((call, result) -> {
+                if ("readTheme".equals(call.method)) {
+                    result.success(getSharedPreferences("carro_preferences", MODE_PRIVATE).getString("theme", "system"));
+                } else if ("writeTheme".equals(call.method)) {
+                    String value = call.arguments();
+                    if (!"system".equals(value) && !"light".equals(value) && !"dark".equals(value)) {
+                        result.error("invalid", "Tema inválido", null); return;
+                    }
+                    if (getSharedPreferences("carro_preferences", MODE_PRIVATE).edit().putString("theme", value).commit())
+                        result.success(null);
+                    else result.error("write", "Falha ao salvar", null);
+                } else result.notImplemented();
+            });
+        new BackupFiles(this, engine.getDartExecutor().getBinaryMessenger());
         new ApkUpdater(this, engine.getDartExecutor().getBinaryMessenger());
         recordFiles = new RecordFiles(this, engine.getDartExecutor().getBinaryMessenger());
     }

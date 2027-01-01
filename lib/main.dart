@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:miau_sdk/miau_sdk.dart';
 import 'package:uuid/uuid.dart';
 import 'garage.dart';
+import 'theme_settings.dart';
+import 'backup_ui.dart';
 import 'care_ui.dart';
 import 'expenses_ui.dart';
 import 'expenses.dart';
@@ -20,30 +22,34 @@ void main() {
 }
 
 class MiauCarro extends StatefulWidget {
-  const MiauCarro({super.key, required this.storage});
+  const MiauCarro({super.key, required this.storage, this.themeStore});
+  final ThemeStore? themeStore;
   final GarageStorage storage;
   @override
   State<MiauCarro> createState() => _MiauCarroState();
 }
 class _MiauCarroState extends State<MiauCarro> {
   late final GarageController garage;
+  late final CarroTheme appearance;
   @override
-  void initState() { super.initState(); garage = GarageController(widget.storage); garage.load(); }
+  void initState() { super.initState(); garage = GarageController(widget.storage); garage.load();
+    appearance = CarroTheme(widget.themeStore ?? NativeThemeStore()); appearance.load(); }
   @override
-  void dispose() { garage.dispose(); super.dispose(); }
+  void dispose() { appearance.dispose(); garage.dispose(); super.dispose(); }
   @override
-  Widget build(BuildContext context) => MaterialApp(
+  Widget build(BuildContext context) => ListenableBuilder(listenable: appearance, builder: (context, _) => MaterialApp(
     title: 'Miau Carro', debugShowCheckedModeBanner: false,
     locale: const Locale('pt', 'BR'), supportedLocales: const [Locale('pt', 'BR')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
-    theme: miauTheme(Brightness.light), darkTheme: miauTheme(Brightness.dark),
+    theme: miauTheme(Brightness.light), darkTheme: miauTheme(Brightness.dark), themeMode: appearance.mode,
     navigatorObservers: [_routeObserver],
-    home: UpdateNotice(child: GarageScreen(garage: garage)),
-  );
+    home: UpdateNotice(child: GarageScreen(garage: garage, appearance: appearance)),
+  ));
 }
 
 class GarageScreen extends StatefulWidget {
-  const GarageScreen({super.key, required this.garage});
+  const GarageScreen({super.key, required this.garage, required this.appearance});
+  final CarroTheme appearance;
   final GarageController garage;
   @override
   State<GarageScreen> createState() => _GarageScreenState();
@@ -240,10 +246,12 @@ class _GarageScreenState extends State<GarageScreen> with WidgetsBindingObserver
           ]) : CarePanel(key: ValueKey(active.id), garage: g, vehicle: active)) : tab == 3 ? (active == null ? ListView(padding: const EdgeInsets.all(16), children: [
             const Text('Cadastre um veículo para registrar gastos.'), const SizedBox(height: 12),
             FilledButton(onPressed: g.busy ? null : () => edit(), child: const Text('Cadastrar veículo')),
-          ]) : ExpensePanel(key: ValueKey('expense-${active.id}'), garage: g, vehicle: active)) : ListView(key: const PageStorageKey('ajustes'), padding: const EdgeInsets.all(16), children: const [
-            ReminderSettings(), UpdateSettings(),
-            ListTile(title: Text('Armazenamento local'), subtitle: Text('Sem login, sincronização ou envio de dados nesta versão.')),
-            ListTile(title: Text('Sobre'), subtitle: Text('Miau Carro · Cuidados preventivos\nDesenvolvido por: Clara Cavalcante')),
+          ]) : ExpensePanel(key: ValueKey('expense-${active.id}'), garage: g, vehicle: active)) : ListView(key: const PageStorageKey('ajustes'), padding: const EdgeInsets.all(16), children: [
+            ThemeSettings(controller: widget.appearance),
+            const ReminderSettings(), const UpdateSettings(),
+            BackupSettings(garage: g),
+            const ListTile(title: Text('Armazenamento local'), subtitle: Text('A garagem funciona sem conta. Nenhum dado é enviado sem uma ação explícita.')),
+            const ListTile(title: Text('Sobre'), subtitle: Text('Miau Carro · Cuidados preventivos\nDesenvolvido por: Clara Cavalcante')),
           ])),
       ])), bottomNavigationBar: NavigationBar(labelBehavior: MediaQuery.sizeOf(context).width < 400 || MediaQuery.textScalerOf(context).scale(14) > 18 ? NavigationDestinationLabelBehavior.onlyShowSelected : NavigationDestinationLabelBehavior.alwaysShow, selectedIndex: tab, onDestinationSelected: (i) => setState(() => tab = i), destinations: const [
         NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Início'), NavigationDestination(icon: Icon(Icons.directions_car_outlined), label: 'Garagem'), NavigationDestination(icon: Icon(Icons.build_outlined), label: 'Cuidados'), NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), label: 'Gastos'), NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Ajustes')]),
