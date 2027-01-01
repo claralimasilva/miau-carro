@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'care.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
@@ -37,25 +38,47 @@ class Vehicle {
 
 class GarageSnapshot {
   GarageSnapshot({List<Vehicle> vehicles = const [], this.activeId,
-    this.welcomed = false}) : vehicles = List.unmodifiable(vehicles) {
+    this.welcomed = false, List<CareTask> careTasks = const [],
+    List<CareRecord> careHistory = const []}) : vehicles = List.unmodifiable(vehicles),
+    careTasks = List.unmodifiable(careTasks), careHistory = List.unmodifiable(careHistory) {
     final ids = this.vehicles.map((v) => v.id).toSet();
     if (ids.length != this.vehicles.length ||
         (ids.isEmpty ? activeId != null : !ids.contains(activeId))) {
       throw const FormatException('Garagem inconsistente');
     }
+    final tasks = {for (final t in this.careTasks) t.id: t};
+    if (tasks.length != this.careTasks.length ||
+        this.careTasks.any((t) => !ids.contains(t.vehicleId)) ||
+        this.careHistory.map((r) => r.id).toSet().length != this.careHistory.length ||
+        this.careHistory.any((r) => tasks[r.taskId]?.vehicleId != r.vehicleId)) {
+      throw const FormatException('Histórico de cuidados inconsistente');
+    }
   }
   final List<Vehicle> vehicles;
+  final List<CareTask> careTasks;
+  final List<CareRecord> careHistory;
   final String? activeId;
   final bool welcomed;
   Vehicle? get active => activeId == null ? null : vehicles.firstWhere((v) => v.id == activeId);
-  String encode() => jsonEncode({'schema': 1, 'welcomed': welcomed,
-    'activeId': activeId, 'vehicles': vehicles.map((v) => v.toJson()).toList()});
+  String encode() => jsonEncode({'schema': 2, 'welcomed': welcomed,
+    'activeId': activeId, 'vehicles': vehicles.map((v) => v.toJson()).toList(),
+    'careTasks': careTasks.map((t) => t.toJson()).toList(),
+    'careHistory': careHistory.map((r) => r.toJson()).toList()});
   factory GarageSnapshot.decode(String raw) {
     final j = jsonDecode(raw) as Map<String, dynamic>;
-    if (j['schema'] != 1) throw const FormatException('Versão não suportada');
+    if (j['schema'] != 1 && j['schema'] != 2) {
+      throw const FormatException('Versão não suportada');
+    }
+    if (j['schema'] == 2 && (j['careTasks'] is! List || j['careHistory'] is! List)) {
+      throw const FormatException('Cuidados incompletos');
+    }
     return GarageSnapshot(welcomed: j['welcomed'] as bool,
       activeId: j['activeId'] as String?, vehicles: (j['vehicles'] as List)
-        .map((v) => Vehicle.fromJson(v as Map<String, dynamic>)).toList());
+        .map((v) => Vehicle.fromJson(v as Map<String, dynamic>)).toList(),
+      careTasks: j['schema'] == 1 ? const [] : (j['careTasks'] as List)
+        .map((t) => CareTask.fromJson(t as Map<String, dynamic>)).toList(),
+      careHistory: j['schema'] == 1 ? const [] : (j['careHistory'] as List)
+        .map((r) => CareRecord.fromJson(r as Map<String, dynamic>)).toList());
   }
 }
 
@@ -128,22 +151,24 @@ class GarageController extends ChangeNotifier {
     } finally { busy = false; _emit(); }
   }
   Future<void> welcome() => _change((s) => GarageSnapshot(vehicles: s.vehicles,
-    activeId: s.activeId, welcomed: true));
+    activeId: s.activeId, welcomed: true, careTasks: s.careTasks, careHistory: s.careHistory));
   Future<void> save(Vehicle v, {required bool editing}) => _change((s) {
     final index = s.vehicles.indexWhere((item) => item.id == v.id);
     if (editing != (index >= 0)) throw StateError('Identidade inválida');
     final items = [...s.vehicles];
     if (editing) { items[index] = v; } else { items.add(v); }
-    return GarageSnapshot(vehicles: items, activeId: s.activeId ?? v.id, welcomed: true);
+    return GarageSnapshot(vehicles: items, activeId: s.activeId ?? v.id, welcomed: true, careTasks: s.careTasks, careHistory: s.careHistory);
   });
   Future<void> select(String id) => _change((s) => GarageSnapshot(
-    vehicles: s.vehicles, activeId: id, welcomed: s.welcomed));
+    vehicles: s.vehicles, activeId: id, welcomed: s.welcomed, careTasks: s.careTasks, careHistory: s.careHistory));
   Future<void> remove(String id) => _change((s) {
     if (!s.vehicles.any((v) => v.id == id)) throw StateError('Veículo ausente');
     final items = s.vehicles.where((v) => v.id != id).toList();
     return GarageSnapshot(vehicles: items,
       activeId: s.activeId == id ? (items.isEmpty ? null : items.first.id) : s.activeId,
-      welcomed: s.welcomed);
+      welcomed: s.welcomed,
+      careTasks: s.careTasks.where((t) => t.vehicleId != id).toList(),
+      careHistory: s.careHistory.where((r) => r.vehicleId != id).toList());
   });
   Future<void> updateOdometer(String id, int km, {bool correction = false, DateTime? now}) => _change((s) {
     final v = s.vehicles.firstWhere((v) => v.id == id);
@@ -152,6 +177,62 @@ class GarageController extends ChangeNotifier {
     }
     final updated = v.withOdometer(km, now ?? DateTime.now());
     return GarageSnapshot(vehicles: s.vehicles.map((x) => x.id == id ? updated : x).toList(),
-      activeId: s.activeId, welcomed: s.welcomed);
+      activeId: s.activeId, welcomed: s.welcomed, careTasks: s.careTasks, careHistory: s.careHistory);
+  });
+
+  GarageSnapshot _withCare(GarageSnapshot s, List<CareTask> tasks, List<CareRecord> history) =>
+      GarageSnapshot(vehicles: s.vehicles, activeId: s.activeId, welcomed: s.welcomed,
+        careTasks: tasks, careHistory: history);
+
+  Future<void> saveCare(CareTask task, {int? expectedRevision}) => _change((s) {
+    final index = s.careTasks.indexWhere((t) => t.id == task.id);
+    final tasks = [...s.careTasks];
+    if (expectedRevision == null) {
+      if (index >= 0 || task.revision != 0 || task.archived) {
+        throw StateError('Identidade do lembrete inválida');
+      }
+      tasks.add(task);
+    } else {
+      if (index < 0 || tasks[index].archived || tasks[index].vehicleId != task.vehicleId ||
+          tasks[index].revision != expectedRevision || task.revision != expectedRevision + 1 ||
+          task.archived) {
+        throw StateError('Lembrete alterado ou indisponível');
+      }
+      tasks[index] = task;
+    }
+    return _withCare(s, tasks, s.careHistory);
+  });
+
+  Future<void> archiveCare(String id, int expectedRevision) => _change((s) {
+    final task = s.careTasks.firstWhere((t) => t.id == id);
+    if (task.archived || task.revision != expectedRevision) {
+      throw StateError('Lembrete alterado ou indisponível');
+    }
+    return _withCare(s, s.careTasks.map((t) => t.id == id ? task.archive() : t).toList(), s.careHistory);
+  });
+
+  Future<void> snoozeCare(String id, int expectedRevision, int days, {DateTime? now}) => _change((s) {
+    final task = s.careTasks.firstWhere((t) => t.id == id);
+    if (task.revision != expectedRevision || task.archived) throw StateError('Lembrete alterado');
+    final next = task.snooze((now ?? DateTime.now()).toLocal(), days);
+    return _withCare(s, s.careTasks.map((t) => t.id == id ? next : t).toList(), s.careHistory);
+  });
+
+  Future<void> completeCare(String id, int expectedRevision, {DateTime? now, String note = ''}) => _change((s) {
+    final task = s.careTasks.firstWhere((t) => t.id == id);
+    if (task.archived || task.revision != expectedRevision) {
+      throw StateError('Lembrete alterado ou indisponível');
+    }
+    final vehicle = s.vehicles.firstWhere((v) => v.id == task.vehicleId);
+    final at = now ?? DateTime.now();
+    final local = at.toLocal();
+    final next = task.afterCompletion(local, vehicle.odometer);
+    final record = CareRecord(
+      id: '${task.id}:${task.revision}', taskId: task.id,
+      vehicleId: task.vehicleId, title: task.title, day: civilDay(local),
+      completedAt: at.toUtc(), odometer: vehicle.odometer, note: note.trim(),
+    );
+    return _withCare(s, s.careTasks.map((t) => t.id == id ? next : t).toList(),
+      [...s.careHistory, record]);
   });
 }
