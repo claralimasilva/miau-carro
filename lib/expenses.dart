@@ -44,7 +44,9 @@ class ExpenseEntry {
     parseCivilDay(day);
     if (id.isEmpty || vehicleId.isEmpty || !expenseCategories.containsKey(category) ||
         cents <= 0 || cents > 999999999 || revision < 0 || note.length > 500 ||
-        station.length > 100) throw const FormatException('Gasto inválido');
+        station.length > 100) {
+      throw const FormatException('Gasto inválido');
+    }
     if (isFuel) {
       if (!fuelTypes.containsKey(fuelType) || milliliters == null ||
           milliliters! <= 0 || milliliters! > 1000000 || odometer == null ||

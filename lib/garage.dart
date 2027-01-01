@@ -209,7 +209,9 @@ class GarageController extends ChangeNotifier {
     } else {
       if (index < 0 || items[index].revision != expectedRevision ||
           entry.revision != expectedRevision + 1 || items[index].vehicleId != entry.vehicleId ||
-          items[index].isFuel != entry.isFuel) throw StateError('Gasto alterado');
+          items[index].isFuel != entry.isFuel) {
+        throw StateError('Gasto alterado');
+      }
       items[index] = entry;
     }
     final vehicles = [...s.vehicles];
