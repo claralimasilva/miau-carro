@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:convert';
+import 'dart:typed_data' show BytesBuilder;
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'garage.dart';
@@ -94,6 +95,11 @@ class BackupCodec {
     final f = selected.files.single;
     final path = f.path;
     if (path == null || f.size > maxBytes || await File(path).length() > maxBytes) throw StateError('Cópia muito grande');
-    return File(path).readAsBytes();
+    final output = BytesBuilder(copy: false);
+    await for (final part in File(path).openRead()) {
+      if (output.length + part.length > maxBytes) throw StateError('Cópia muito grande');
+      output.add(part);
+    }
+    return output.takeBytes();
   }
 }

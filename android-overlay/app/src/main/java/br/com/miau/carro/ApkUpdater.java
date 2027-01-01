@@ -42,14 +42,27 @@ final class ApkUpdater {
             }
             if (busy) { result.error("busy", "Operação em andamento", null); return; }
             if ("check".equals(call.method)) {
+                final boolean manual = Boolean.TRUE.equals(call.argument("manual"));
                 busy = true;
                 IO.execute(() -> {
                     try {
-                        Release release = manifest();
+                        android.content.SharedPreferences cache=activity.getSharedPreferences("carro_update_cache",0);
+                        long installedCode=code(installed()), now=System.currentTimeMillis();
+                        long stamp=cache.getLong("checked",0), elapsed=now-stamp;
+                        boolean valid=!manual && cache.getLong("installed",-1)==installedCode && elapsed>=0 && elapsed<6*60*60*1000L;
+                        String version=valid?cache.getString("version",null):null;
+                        long releaseCode=valid?cache.getLong("code",-1):-1;
+                        if (version==null || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+") || releaseCode<1 || releaseCode>2100000000L) {
+                            Release release=manifest();
+                            version=release.version; releaseCode=release.code; stamp=System.currentTimeMillis();
+                            cache.edit().putLong("installed",installedCode).putLong("checked",stamp)
+                                .putString("version",version).putLong("code",releaseCode).apply();
+                        }
                         Map<String,Object> info = new HashMap<>();
-                        info.put("version", release.version);
-                        info.put("versionCode", release.code);
-                        info.put("available", release.code > code(installed()));
+                        info.put("version", version);
+                        info.put("versionCode", releaseCode);
+                        info.put("available", releaseCode > installedCode);
+                        info.put("checkedAt",stamp);
                         finish(result, info, null);
                     } catch (Exception e) { finish(result, null, "Não foi possível consultar a versão."); }
                 });

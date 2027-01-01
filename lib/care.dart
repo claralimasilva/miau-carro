@@ -147,3 +147,57 @@ class CareRecord {
     odometer: j['odometer'] as int?, note: j['note'] as String,
   );
 }
+
+/// A routine prompt, not a manufacturer service interval. Equipment-dependent
+/// checks explicitly say "if equipped"; no fluid quantity/type is inferred.
+class StarterCare {
+  const StarterCare(this.key,this.title,this.detail,{this.days=7,this.carOnly=false,this.motoOnly=false,this.aliases=const []});
+  final String key,title,detail;
+  final int days;
+  final bool carOnly,motoOnly;
+  final List<String> aliases;
+  String id(String vehicleId)=>'basic-v1:$vehicleId:$key';
+  bool applies(String kind)=>!(carOnly && kind!='car') && !(motoOnly && kind!='motorcycle');
+}
+
+const starterCare = [
+  StarterCare('tires','Verificar calibragem dos pneus','Confira pressão a frio, desgaste, cortes e estepe, se equipado. Use a pressão do manual/etiqueta, não a lateral do pneu.',aliases:['Verificar pneus','Calibragem dos pneus']),
+  StarterCare('oil','Verificar nível de óleo','Se houver motor a combustão, confira pelo procedimento do manual. Não complete com óleo de especificação desconhecida.',aliases:['Verificar óleo','Verificar nível de óleo do motor']),
+  StarterCare('coolant','Verificar líquido de arrefecimento','Se equipado, observe o nível com o motor completamente frio. Nunca abra reservatório pressurizado quente; vazamento ou superaquecimento exige avaliação.',aliases:['Verificar água','Verificar água do radiador','Verificar água do carro','Verificar nível de líquido de arrefecimento']),
+  StarterCare('lights','Verificar luzes e sinalização','Confira faróis, lanternas, setas e luzes de freio com o veículo parado.'),
+  StarterCare('brakes','Observar sinais de problema nos freios','Observe alertas, ruídos ou alteração de funcionamento; procure oficina se houver anormalidade. Não desmonte o sistema.'),
+  StarterCare('panel','Conferir avisos e luzes do painel','Consulte o manual quando houver aviso. Não ignore alertas de segurança.'),
+  StarterCare('washer','Verificar líquido do limpador','Se equipado, confira o reservatório e o estado das palhetas.',carOnly:true,days:14,aliases:['Verificar limpador','Verificar líquido do limpador de para-brisa']),
+  StarterCare('chain','Conferir estado da transmissão da moto','Se houver corrente, consulte o procedimento de inspeção e manutenção do modelo. Não ajuste com motor em funcionamento.',motoOnly:true),
+];
+
+String _careKey(String value) {
+  var s=value.toLowerCase().trim();
+  for(final e in const {'á':'a','à':'a','ã':'a','â':'a','é':'e','ê':'e','í':'i','ó':'o','ô':'o','õ':'o','ú':'u','ç':'c'}.entries) {
+    s=s.replaceAll(e.key,e.value);
+  }
+  return s.replaceAll(RegExp(r'[^a-z0-9]+'),' ').trim();
+}
+
+List<StarterCare> missingStarterCare(String vehicleId,String kind,Iterable<CareTask> tasks) {
+  final existing=tasks.where((t)=>t.vehicleId==vehicleId).toList();
+  return starterCare.where((s)=>s.applies(kind) && !existing.any((t)=>
+    t.id==s.id(vehicleId) || [s.title,...s.aliases].any((a)=>_careKey(a)==_careKey(t.title)))).toList();
+}
+
+List<CareTask> starterCareTasks(String vehicleId,String kind,Iterable<CareTask> existing,DateTime now,{Set<String>? selected}) {
+  final first= parseCivilDay(civilDay(now));
+  return [
+    for(final s in missingStarterCare(vehicleId,kind,existing))
+      if(selected==null || selected.contains(s.key))
+        CareTask(id:s.id(vehicleId),vehicleId:vehicleId,title:s.title,category:'check',
+          intervalDays:s.days,dueDay:civilDay(first.add(Duration(days:s.days))),leadDays:0),
+  ];
+}
+
+StarterCare? starterForTask(CareTask task) {
+  for(final item in starterCare) {
+    if(task.id==item.id(task.vehicleId) && [item.title,...item.aliases].any((a)=>_careKey(a)==_careKey(task.title))) return item;
+  }
+  return null;
+}

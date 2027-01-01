@@ -9,6 +9,7 @@ import 'expenses_ui.dart' show money;
 import 'garage.dart';
 import 'records.dart';
 import 'records_ui.dart';
+import 'vehicle_research.dart';
 
 const manualTopics = <String>['Revisão', 'Óleo', 'Arrefecimento', 'Pneus', 'Freios',
   'Transmissão', 'Luzes do painel', 'Bateria', 'Especificações'];
@@ -110,7 +111,10 @@ class _ManualPageState extends State<ManualPage> {
         Text('Manuais do veículo', style: Theme.of(context).textTheme.titleLarge),
         const Text('Importe o PDF correto para o modelo, ano e motorização. O arquivo fica privado e disponível offline. Até 10 MiB por PDF.'),
         const SizedBox(height: 12),
-        FilledButton.icon(onPressed: disabled || !RecordFilesBridge.supported ? null : () => importPdf(vehicle),
+        FilledButton.icon(onPressed:disabled?null:()=>act(()async{
+          await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>VehicleResearchPage(vehicle:vehicle)));
+        }),icon:const Icon(Icons.search),label:const Text('Buscar manual e informações na internet')),
+        OutlinedButton.icon(onPressed: disabled || !RecordFilesBridge.supported ? null : () => importPdf(vehicle),
           icon: const Icon(Icons.picture_as_pdf_outlined), label: const Text('Importar manual PDF')),
         if (manuals.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Nenhum manual importado.')),
         for (final item in manuals) Card(child: ListTile(

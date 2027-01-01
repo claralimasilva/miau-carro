@@ -166,6 +166,8 @@ public final class CareAlarm extends BroadcastReceiver {
         b.setSmallIcon(R.drawable.ic_notification).setContentTitle(notice.title)
             .setContentText(notice.body).setContentIntent(tap).setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setOnlyAlertOnce(true);
+        String action = "odometer".equals(notice.task) ? "Atualizar km" : notice.task.startsWith("doc:") ? "Ver documento" : "Registrar cuidado";
+        b.addAction(new Notification.Action.Builder(R.drawable.ic_notification, action, tap).build());
         manager(c).notify(notice.tag, 1, b.build());
     }
     static void reconcile(Context c) {

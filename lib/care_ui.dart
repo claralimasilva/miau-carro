@@ -49,6 +49,9 @@ class CareSummary extends StatelessWidget {
         const Text('Cadastre verificações e revisões para acompanhar os vencimentos.')
       else ...[
         Text('$due em atenção · $soon próximos do vencimento'),
+        for(final task in tasks.take(3)) ListTile(contentPadding:EdgeInsets.zero,dense:true,
+          leading:Icon(task.category=='review'?Icons.build_outlined:Icons.check_circle_outline),
+          title:Text(task.title),subtitle:Text([_status(task.status(now,vehicle.odometer)),if(task.dueDay!=null)_date(task.dueDay!),if(task.dueKm!=null)'${task.dueKm} km'].join(' · '))),
         if (tasks.any((t) => t.dueKm != null && vehicle.odometer == null))
           const Text('Informe a quilometragem para calcular os lembretes por km.'),
       ],
@@ -140,6 +143,8 @@ class _CarePanelState extends State<CarePanel> {
             Wrap(spacing: 8, runSpacing: 8, children: [
               FilledButton.icon(onPressed: g.busy ? null : () => open(CareForm(garage: g, vehicle: vehicle)),
                 icon: const Icon(Icons.add), label: const Text('Novo cuidado')),
+              OutlinedButton.icon(onPressed: g.busy ? null : () => open(BasicCarePage(garage: g, vehicleId: vehicle.id)),
+                icon: const Icon(Icons.playlist_add_check), label: const Text('Cuidados sugeridos')),
               OutlinedButton.icon(onPressed: g.busy ? null : () => open(CareHistory(garage: g, vehicle: vehicle)),
                 icon: const Icon(Icons.history), label: const Text('Histórico')),
             ]),
@@ -181,6 +186,7 @@ class _CarePanelState extends State<CarePanel> {
               color: status == CareStatus.due ? Theme.of(context).colorScheme.error : null,
               fontWeight: status == CareStatus.due ? FontWeight.bold : FontWeight.normal,
             )),
+            if (starterForTask(task)!=null) TextButton.icon(onPressed:()=>showDialog<void>(context:context,builder:(ctx)=>AlertDialog(scrollable:true,title:Text(task.title),content:Text(starterForTask(task)!.detail),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Fechar'))])),icon:const Icon(Icons.help_outline),label:const Text('Como verificar')),
             if (task.isSnoozed(now)) Text('Aviso adiado até ${_date(task.snoozedUntilDay!)}'),
             if (task.dueDay != null) Text('Vencimento: ${_date(task.dueDay!)}'),
             if (task.dueKm != null) Text('Vencimento: ${task.dueKm} km'),
@@ -412,6 +418,7 @@ class _CareCompletionState extends State<CareCompletion> {
       Text(widget.vehicle.name),
       const SizedBox(height: 16),
       const Text('Registre somente depois de realizar a verificação ou serviço. Isso não atesta que o veículo está seguro.'),
+      if(starterForTask(widget.task)!=null)Padding(padding:const EdgeInsets.only(top:8),child:Text(starterForTask(widget.task)!.detail)),
       if (widget.task.title.toLowerCase().contains('arrefecimento'))
         const Padding(padding: EdgeInsets.only(top: 8),
           child: Text('Verifique com o motor frio. Nunca abra o reservatório quente.')),
@@ -454,4 +461,50 @@ class CareHistory extends StatelessWidget {
         })),
     );
   }
+}
+
+class BasicCarePage extends StatefulWidget {
+  const BasicCarePage({super.key,required this.garage,required this.vehicleId});
+  final GarageController garage;
+  final String vehicleId;
+  @override State<BasicCarePage> createState()=>_BasicCarePageState();
+}
+class _BasicCarePageState extends State<BasicCarePage> {
+  final excluded=<String>{};
+  bool saving=false;
+  String? message;
+  Future<void> add(List<StarterCare> choices) async {
+    if(saving || widget.garage.busy)return;
+    final selected=choices.where((s)=>!excluded.contains(s.key)).map((s)=>s.key).toSet();
+    if(selected.isEmpty)return;
+    setState((){saving=true;message=null;});
+    try {
+      await widget.garage.addBasicCare(widget.vehicleId,selected);
+      if(mounted)setState(()=>message='Cuidados adicionados. Confira os intervalos e os itens aplicáveis ao seu veículo.');
+    }catch(_){if(mounted)setState(()=>message='Não foi possível adicionar. Os cuidados anteriores foram preservados.');}
+    finally{if(mounted)setState(()=>saving=false);}
+  }
+  @override Widget build(BuildContext context)=>ListenableBuilder(listenable:widget.garage,builder:(context,_){
+    final s=widget.garage.snapshot;
+    final vehicles=s?.vehicles.where((v)=>v.id==widget.vehicleId);
+    if(s==null || vehicles==null || vehicles.isEmpty || widget.garage.loadFailed)return Scaffold(appBar:AppBar(title:const Text('Cuidados sugeridos')),body:const Center(child:Text('Veículo indisponível.')));
+    final v=vehicles.first,choices=missingStarterCare(v.id,v.kind,s.careTasks);
+    final disabled=saving||widget.garage.busy;
+    return PopScope(canPop:!saving,child:Scaffold(appBar:AppBar(title:const Text('Cuidados sugeridos')),body:SafeArea(child:ListView(padding:const EdgeInsets.all(16),children:[
+      Text(v.name,style:Theme.of(context).textTheme.titleLarge),
+      const SizedBox(height:8),
+      const Text('Rotinas gerais de inspeção, com primeira data em 7 ou 14 dias. Desmarque o que não se aplica; ajuste os prazos depois. Nenhum item é marcado como realizado.'),
+      if(choices.isEmpty)const Padding(padding:EdgeInsets.symmetric(vertical:16),child:Text('Os cuidados básicos já estão cadastrados ou foram arquivados.')),
+      for(final item in choices)CheckboxListTile(contentPadding:EdgeInsets.zero,value:!excluded.contains(item.key),
+        onChanged:disabled?null:(checked)=>setState((){if(checked==true){excluded.remove(item.key);}else{excluded.add(item.key);}}),
+        title:Text(item.title),subtitle:Text('A cada ${item.days} dias · ${item.detail}'),controlAffinity:ListTileControlAffinity.leading),
+      if(choices.isNotEmpty)FilledButton(onPressed:disabled||choices.every((s)=>excluded.contains(s.key))?null:()=>add(choices),child:const Text('Adicionar cuidados selecionados')),
+      if(message!=null)Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(message!)),
+      const Divider(),
+      Text('Serviços que precisam do manual',style:Theme.of(context).textTheme.titleLarge),
+      const Text('Selecione um assunto para criar o lembrete depois de confirmar o intervalo no manual ou na oficina. Não há prazo de troca universal.'),
+      for(final title in ['Troca de óleo e filtro (se equipado)','Revisão de freios','Filtros de ar e combustível (se equipados)','Correia dentada ou corrente (se equipada)','Velas (se equipadas)','Fluido de freio','Líquido de arrefecimento (se equipado)','Óleo ou fluido da transmissão (se equipado)','Bateria e sistema elétrico','Revisão geral'])
+        ListTile(contentPadding:EdgeInsets.zero,title:Text(title),trailing:const Icon(Icons.chevron_right),onTap:disabled?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>CareForm(garage:widget.garage,vehicle:v,initialTitle:title)))),
+    ]))));
+  });
 }
