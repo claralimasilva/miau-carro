@@ -2,10 +2,10 @@
   "schema": 1,
   "app": "miau-carro",
   "packageName": "br.com.miau.carro",
-  "version": "0.7.30",
-  "versionCode": 1030,
-  "apkUrl": "https://github.com/claralimasilva/miau-carro/releases/download/v0.7.30/miau-carro.apk",
-  "sha256": "05607dce1792043b267cc375a87d05aa21e594dcc2f540a484b2be4f1fd30d30",
+  "version": "0.7.33",
+  "versionCode": 1033,
+  "apkUrl": "https://github.com/claralimasilva/miau-carro/releases/download/v0.7.33/miau-carro.apk",
+  "sha256": "01f0c2ad3974a69cf65f605d0cbae8cc56c5147e493865b51fc097c9f60d33a9",
   "signingCertificateSha256": "ed0bb849309e95cca0df4cc2baf24a3fef55a948f307fd99aa4e342ded17dba1",
-  "commit": "dd5f6d2f19166f3825ad5950237074a08acaae2d"
+  "commit": "eeb24198f37b398afab960c9f5098f3984d8bc5b"
 }
