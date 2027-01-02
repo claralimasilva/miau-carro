@@ -1,12 +1,17 @@
+import 'dart:convert';
+import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'trip_fuel_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 import 'care.dart';
 import 'expenses.dart';
-import 'expenses_ui.dart' show money, displayDay;
+import 'expenses_ui.dart' show ExpenseForm, money, displayDay;
+import 'main.dart' show MileageForm;
 import 'garage.dart';
 import 'records.dart';
+import 'miau_travel_handoff.dart';
 
 class RecordFilesBridge {
   static const _channel = MethodChannel('br.com.miau.carro/record_files');
@@ -24,6 +29,48 @@ class RecordFilesBridge {
       _channel.invokeMethod<void>('open', {'id': file.id});
 }
 
+/// Builds an independent checklist, never completing or rescheduling care.
+List<TripCheck> tripChecksForVehicle(
+  Vehicle vehicle,
+  Iterable<CareTask> tasks,
+) {
+  final result = defaultTripChecks(motorcycle: vehicle.kind == 'motorcycle');
+  result.add(TripCheck(id: 'review', label: 'Conferir revisões e manutenções pendentes'));
+  result.add(TripCheck(id: 'panel', label: 'Conferir avisos do painel'));
+  const covered = {'tires', 'oil', 'coolant', 'lights', 'brakes', 'washer', 'chain', 'panel'};
+  final labels = result.map((check) => check.label.trim().toLowerCase()).toSet();
+  final relevant = tasks.where((task) => task.vehicleId == vehicle.id && !task.archived).toList()
+    ..sort((a, b) => (a.category == 'review' ? 0 : 1).compareTo(b.category == 'review' ? 0 : 1));
+  for (final task in relevant) {
+    if (result.length == 40) break;
+    if (covered.contains(starterForTask(task)?.key)) continue;
+    if (labels.add(task.title.trim().toLowerCase())) {
+      result.add(TripCheck(id: 'care:${task.id}', label: task.title.trim()));
+    }
+  }
+  return result;
+}
+
+Future<bool?> confirmTravelImport(BuildContext context, TravelHandoff handoff, Vehicle vehicle) =>
+    showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: const Text('Conferir viagem do Miau Viagens'),
+        content: Text(
+          'Nome: ${handoff.fields['title']}\n'
+          'Data: ${displayDay(handoff.fields['start']!)}\n'
+          'Veículo: ${vehicle.name}\n\n'
+          'Nome e data substituirão esses campos de um eventual rascunho, mantendo os itens e observações. Confira antes de salvar. '
+          'O texto copiado não comprova sua origem.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Preencher checklist')),
+        ],
+      ),
+    );
+
 class RecordsPage extends StatefulWidget {
   const RecordsPage({super.key, required this.garage, this.vehicleId, this.initialKind = 'document'});
   final GarageController garage;
@@ -34,10 +81,11 @@ class RecordsPage extends StatefulWidget {
 
 class _RecordsPageState extends State<RecordsPage> {
   late String kind;
+  String? displayVehicleId;
   bool opening = false;
   String? error;
   GarageController get g => widget.garage;
-  @override void initState() { super.initState(); kind = widget.initialKind; }
+  @override void initState() { super.initState(); kind = widget.initialKind; displayVehicleId = widget.vehicleId; }
 
   Future<void> edit(Vehicle? vehicle, {VehicleRecord? item, bool personal = false}) async {
     if (opening || g.busy) return;
@@ -47,6 +95,57 @@ class _RecordsPageState extends State<RecordsPage> {
         RecordForm(garage: g, vehicle: vehicle, kind: item?.kind ?? kind,
           item: item, personal: personal || (item != null && item.vehicleId == null))));
     } finally { opening = false; }
+  }
+
+  Future<void> importTrip() async {
+    final snapshot = g.snapshot;
+    if (opening || g.busy || g.loadFailed || snapshot == null || snapshot.vehicles.isEmpty) return;
+    setState(() { opening = true; error = null; });
+    try {
+      final vehicle = await showDialog<Vehicle>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('Importar do Miau Viagens'),
+          children: [
+            const Padding(padding: EdgeInsets.all(16), child: Text(
+              'Copie a viagem no Miau Viagens. Escolha o veículo para colar e conferir os dados.',
+            )),
+            for (final v in snapshot.vehicles)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, v),
+                child: Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Text('Colar e conferir: ${v.name}')),
+              ),
+            SimpleDialogOption(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          ],
+        ),
+      );
+      if (!mounted || vehicle == null) return;
+      if (!identical(g.snapshot, snapshot) || kind != 'trip' || g.busy || g.loadFailed) {
+        setState(() => error = 'A garagem mudou. Inicie a importação novamente.');
+        return;
+      }
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      if (!mounted) return;
+      if (ModalRoute.of(context)?.isCurrent != true || !identical(g.snapshot, snapshot) || kind != 'trip' || g.busy || g.loadFailed) {
+        setState(() => error = 'O contexto mudou. Inicie a importação novamente.');
+        return;
+      }
+      final handoff = TravelHandoff.decode(data?.text ?? '', TravelHandoffAction.carro);
+      final approved = await confirmTravelImport(context, handoff, vehicle);
+      if (!mounted || approved != true) return;
+      if (ModalRoute.of(context)?.isCurrent != true || !identical(g.snapshot, snapshot) || kind != 'trip' || g.busy || g.loadFailed) {
+        setState(() => error = 'A garagem mudou. Inicie a importação novamente.');
+        return;
+      }
+      setState(() => displayVehicleId = vehicle.id);
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RecordForm(
+        garage: g, vehicle: vehicle, kind: 'trip', importedTravel: handoff,
+      )));
+    } catch (_) {
+      if (mounted) setState(() => error = 'Não foi possível importar. Copie uma viagem compatível no Miau Viagens e tente novamente.');
+    } finally {
+      if (mounted) setState(() => opening = false);
+    }
   }
 
   Future<void> remove(VehicleRecord item) async {
@@ -78,7 +177,7 @@ class _RecordsPageState extends State<RecordsPage> {
       default:
         final done = item.checks.where((c) => c.state == 'ok' || c.state == 'na').length;
         final problems = item.checks.where((c) => c.state == 'problem').length;
-        return '${displayDay(item.day)} · $done/${item.checks.length} conferidos ou não aplicáveis · $problems problema(s)';
+        return '${displayDay(item.day)} · $done/${item.checks.length} concluídos · ${item.checks.length - done - problems} pendentes · $problems problema(s)';
     }
   }
 
@@ -86,7 +185,7 @@ class _RecordsPageState extends State<RecordsPage> {
     final snapshot = g.snapshot;
     Vehicle? vehicle;
     for (final v in snapshot?.vehicles ?? const <Vehicle>[]) {
-      if (v.id == widget.vehicleId) { vehicle = v; break; }
+      if (v.id == displayVehicleId) { vehicle = v; break; }
     }
     final selected = vehicle;
     final now = DateTime.now();
@@ -107,7 +206,7 @@ class _RecordsPageState extends State<RecordsPage> {
         Wrap(spacing: 8, runSpacing: 6, children: [
           for (final e in recordKinds.entries)
             ChoiceChip(label: Text(e.value), selected: kind == e.key,
-              onSelected: selected == null && e.key != 'document' ? null : (_) => setState(() => kind = e.key)),
+              onSelected: opening || (selected == null && e.key != 'document' && e.key != 'trip') ? null : (_) => setState(() => kind = e.key)),
         ]),
         const SizedBox(height: 12),
         Wrap(spacing: 8, runSpacing: 8, children: [
@@ -116,6 +215,12 @@ class _RecordsPageState extends State<RecordsPage> {
               'document' => 'Documento do veículo', 'issue' => 'Registrar problema',
               'repair' => 'Registrar reparo', _ => 'Nova viagem',
             })),
+          if (kind == 'trip' && selected != null) OutlinedButton.icon(onPressed: opening || g.busy ? null : () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => TripFuelPage(garage: g, vehicle: selected))), icon: const Icon(Icons.local_gas_station_outlined), label: const Text('Estimar combustível')),
+          if (kind == 'trip') OutlinedButton.icon(
+            onPressed: opening || g.busy || g.loadFailed || (snapshot?.vehicles.isEmpty ?? true) ? null : importTrip,
+            icon: const Icon(Icons.content_paste),
+            label: const Text('Importar do Miau Viagens'),
+          ),
           if (kind == 'document') OutlinedButton.icon(onPressed: g.busy ? null : () => edit(null, personal: true),
             icon: const Icon(Icons.badge_outlined), label: const Text('Cadastrar CNH')),
         ]),
@@ -128,7 +233,11 @@ class _RecordsPageState extends State<RecordsPage> {
         if (g.busy) const Padding(padding: EdgeInsets.only(top: 12), child: LinearProgressIndicator()),
         if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
         const SizedBox(height: 16),
-        if (items.isEmpty) const Text('Nenhum registro nesta seção.'),
+        if (items.isEmpty) Text(kind == 'trip'
+          ? ((snapshot?.vehicles.isEmpty ?? true)
+              ? 'Cadastre um veículo na garagem para preparar sua viagem.'
+              : 'Nenhum checklist ainda. Crie uma viagem ou importe o nome e a data do Miau Viagens.')
+          : 'Nenhum registro nesta seção.'),
         for (final item in items) Card(key: ValueKey(item.id), child: Padding(
           padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -164,7 +273,8 @@ class _RecordsPageState extends State<RecordsPage> {
 
 class RecordForm extends StatefulWidget {
   const RecordForm({super.key, required this.garage, required this.kind,
-    this.vehicle, this.item, this.personal = false, this.emergency = false});
+    this.vehicle, this.item, this.personal = false, this.emergency = false, this.importedTravel});
+  final TravelHandoff? importedTravel;
   final bool emergency;
   final GarageController garage;
   final String kind;
@@ -178,14 +288,21 @@ class _RecordFormState extends State<RecordForm> {
   final form = GlobalKey<FormState>();
   late final TextEditingController title, notes, workshop, parts, km, cost;
   final customCheck = TextEditingController();
-  late final String id;
+  late String id;
+  bool draftLoading = false, draftFailed = false, draftReady = false;
+  Future<void> draftQueue = Future<void>.value();
+  TripDraftStorage? get draftStore {
+    final storage = widget.garage.storage;
+    return trip && !widget.emergency && widget.item == null && widget.vehicle != null && storage is TripDraftStorage
+      ? storage as TripDraftStorage : null;
+  }
   late String day, docKind, issueStatus;
   late bool renewed, dueChosen;
   late int leadDays, minute;
   late List<RecordAttachment> attachments;
   late List<TripCheck> checks;
   bool saving = false, picking = false;
-  String? error;
+  String? error, travelError;
   bool get document => widget.kind == 'document';
   bool get trip => widget.kind == 'trip';
   bool get repair => widget.kind == 'repair';
@@ -196,20 +313,108 @@ class _RecordFormState extends State<RecordForm> {
     final item = widget.item;
     id = item?.id ?? const Uuid().v4();
     docKind = item?.documentKind ?? (widget.personal ? 'cnh' : 'ipva');
-    title = TextEditingController(text: item?.title ?? (document ? documentKinds[docKind] : widget.emergency && trip ? 'Checklist de emergência' : ''));
+    title = TextEditingController(text: item?.title ?? (trip && !widget.emergency ? widget.importedTravel?.fields['title'] : null) ?? (document ? documentKinds[docKind] : widget.emergency && trip ? 'Checklist de emergência' : ''));
     notes = TextEditingController(text: item?.notes);
     workshop = TextEditingController(text: item?.workshop);
     parts = TextEditingController(text: item?.parts);
     km = TextEditingController(text: (item?.odometer ?? ((issue || repair) ? widget.vehicle?.odometer : null))?.toString());
     cost = TextEditingController(text: item?.costCents == null ? '' : decimalUnits(item!.costCents!, 2));
-    day = item?.day ?? civilDay(DateTime.now());
+    day = item?.day ?? (trip && !widget.emergency ? widget.importedTravel?.fields['start'] : null) ?? civilDay(DateTime.now());
     issueStatus = item?.status ?? 'open';
     renewed = item?.renewed ?? false;
     dueChosen = item != null || !document;
     leadDays = item?.leadDays ?? 15;
     minute = item?.reminderMinute ?? 480;
     attachments = [...?item?.attachments];
-    checks = item != null ? [...item.checks] : trip ? (widget.emergency ? emergencyTripChecks(motorcycle: widget.vehicle?.kind == 'motorcycle') : defaultTripChecks(motorcycle: widget.vehicle?.kind == 'motorcycle')) : [];
+    checks = item != null ? [...item.checks] : trip ? (widget.emergency ? emergencyTripChecks(motorcycle: widget.vehicle?.kind == 'motorcycle') : (widget.vehicle == null ? defaultTripChecks(motorcycle: false) : tripChecksForVehicle(widget.vehicle!, widget.garage.snapshot?.careTasks ?? const <CareTask>[]))) : [];
+    if (draftStore != null) {
+      draftLoading = true;
+      unawaited(restoreDraft());
+    }
+    for (final controller in [title, notes, customCheck]) {
+      controller.addListener(queueDraft);
+    }
+  }
+  Future<void> restoreDraft() async {
+    final store = draftStore;
+    if (store == null) return;
+    try {
+      final raw = await store.readTripDraft(widget.vehicle!.id);
+      if (!mounted) return;
+      if (raw != null) {
+        final data = jsonDecode(raw) as Map<String, dynamic>;
+        if (data['version'] != 1 || data['vehicle'] != widget.vehicle!.id) {
+          throw const FormatException('Rascunho incompatível');
+        }
+        final storedId = data['id'] as String;
+        if (!(widget.garage.snapshot?.records.any((record) => record.id == storedId) ?? false)) {
+          final restoredChecks = (data['checks'] as List).map((value) => TripCheck.fromJson(value as Map<String, dynamic>)).toList();
+          final restoredDay = data['day'] as String;
+          parseCivilDay(restoredDay);
+          final restoredTitle = data['title'] as String;
+          final restoredNotes = data['notes'] as String;
+          final restoredCustom = data['custom'] as String;
+          if (storedId.isEmpty || restoredChecks.length > 40 || restoredChecks.map((item) => item.id).toSet().length != restoredChecks.length ||
+              restoredTitle.length > 120 || restoredNotes.length > 2000 || restoredCustom.length > 120) {
+            throw const FormatException('Rascunho inválido');
+          }
+          id = storedId;
+          checks = restoredChecks;
+          title.text = widget.importedTravel?.fields['title'] ?? restoredTitle;
+          day = widget.importedTravel?.fields['start'] ?? restoredDay;
+          notes.text = restoredNotes;
+          customCheck.text = restoredCustom;
+        } else {
+          await store.deleteTripDraft(widget.vehicle!.id);
+        }
+      }
+      if (!mounted) return;
+      setState(() { draftReady = true; draftLoading = false; draftFailed = false; });
+      if (widget.importedTravel != null) queueDraft();
+    } catch (_) {
+      if (mounted) setState(() { draftLoading = false; draftFailed = true; });
+    }
+  }
+  void queueDraft() {
+    final store = draftStore;
+    if (!draftReady || store == null || saving) return;
+    final vehicleId = widget.vehicle!.id;
+    final payload = jsonEncode({
+      'version': 1, 'vehicle': vehicleId, 'id': id, 'title': title.text,
+      'day': day, 'notes': notes.text, 'custom': customCheck.text,
+      'checks': checks.map((item) => item.toJson()).toList(),
+    });
+    draftQueue = draftQueue.then((_) async {
+      try {
+        await store.writeTripDraft(vehicleId, payload);
+        if (mounted && draftFailed) setState(() => draftFailed = false);
+      } catch (_) {
+        if (mounted) setState(() => draftFailed = true);
+      }
+    });
+  }
+  Future<void> discardDraft() async {
+    final store = draftStore;
+    if (store == null || saving || picking) return;
+    final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Descartar rascunho?'),
+      content: const Text('Somente as alterações não salvas deste checklist serão descartadas.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Descartar')),
+      ],
+    ));
+    if (!mounted || confirmed != true) return;
+    setState(() => saving = true);
+    try {
+      await draftQueue;
+      await store.deleteTripDraft(widget.vehicle!.id);
+      if (!mounted) return;
+      setState(() { draftReady = false; saving = false; });
+      Navigator.of(context).pop();
+    } catch (_) {
+      if (mounted) setState(() { saving = false; draftFailed = true; });
+    }
   }
   @override void dispose() {
     for (final c in [title, notes, workshop, parts, km, cost, customCheck]) { c.dispose(); }
@@ -221,8 +426,109 @@ class _RecordFormState extends State<RecordForm> {
     final last = document || trip ? DateTime(2200,12,31) : DateTime(now.year, now.month, now.day);
     final value = await showDatePicker(context: context, initialDate: DateTime(d.year,d.month,d.day),
       firstDate: DateTime(1900), lastDate: last);
-    if (mounted && value != null) setState(() { day = civilDay(value); dueChosen = true; });
+    if (mounted && value != null) {
+      setState(() { day = civilDay(value); dueChosen = true; });
+      queueDraft();
+    }
   }
+  /// Explicit local import only; does not create or alter a record until the
+  /// existing editor's Save operation succeeds.
+  Future<void> pasteTravelPlan() async {
+    if (!trip || widget.item != null || widget.emergency ||
+        widget.vehicle == null || saving || picking) {
+      return;
+    }
+    final snapshot = widget.garage.snapshot;
+    final previousTitle = title.text;
+    final previousDay = day;
+    setState(() { picking = true; travelError = null; });
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      if (!mounted) return;
+      if (ModalRoute.of(context)?.isCurrent != true || !identical(widget.garage.snapshot, snapshot) || widget.garage.loadFailed || widget.garage.busy) {
+        setState(() => travelError = 'A garagem mudou. Cole novamente se desejar.');
+        return;
+      }
+      final handoff = TravelHandoff.decode(
+        data?.text ?? '', TravelHandoffAction.carro);
+      final importedTitle = handoff.fields['title']!;
+      final importedDay = handoff.fields['start']!;
+      final approved = await confirmTravelImport(context, handoff, widget.vehicle!);
+      if (!mounted || approved != true) return;
+      if (ModalRoute.of(context)?.isCurrent != true || !identical(widget.garage.snapshot, snapshot) || widget.garage.loadFailed || widget.garage.busy || title.text != previousTitle || day != previousDay) {
+        setState(() => travelError = 'O formulário mudou. Cole novamente se desejar.');
+        return;
+      }
+      setState(() {
+        title.text = importedTitle;
+        day = importedDay;
+        dueChosen = true;
+      });
+      queueDraft();
+    } catch (_) {
+      if (mounted) setState(() => travelError = 'Não há dados compatíveis do Miau Viagens na área de transferência.');
+    } finally {
+      if (mounted) setState(() => picking = false);
+    }
+  }
+  Future<void> editCheck(TripCheck check) async {
+    var value = check.label;
+    final key = GlobalKey<FormState>();
+    final updated = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('Editar item'),
+        content: Form(key: key, child: TextFormField(
+          initialValue: check.label,
+          maxLength: 120,
+          maxLines: 3,
+          decoration: const InputDecoration(labelText: 'Descrição do item'),
+          onChanged: (text) => value = text,
+          validator: (text) => (text ?? '').trim().isEmpty ? 'Informe a descrição' : null,
+        )),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          FilledButton(onPressed: () {
+            if (key.currentState!.validate()) Navigator.pop(ctx, value.trim());
+          }, child: const Text('Aplicar')),
+        ],
+      ),
+    );
+    if (!mounted || updated == null) return;
+    final index = checks.indexWhere((item) => item.id == check.id);
+    if (index >= 0) {
+      setState(() => checks[index] = TripCheck(
+        id: check.id, label: updated, state: checks[index].state,
+      ));
+      queueDraft();
+    }
+  }
+
+  Future<void> openTripEntry({bool mileage = false, bool fuel = false}) async {
+    if (saving || picking || widget.garage.busy || widget.garage.loadFailed) return;
+    Vehicle? current;
+    for (final vehicle in widget.garage.snapshot?.vehicles ?? const <Vehicle>[]) {
+      if (vehicle.id == widget.vehicle?.id) current = vehicle;
+    }
+    if (current == null) {
+      setState(() => error = 'O veículo não está disponível. Seu checklist foi mantido.');
+      return;
+    }
+    final vehicle = current;
+    setState(() => picking = true);
+    try {
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => mileage
+        ? MileageForm(garage: widget.garage, vehicle: vehicle)
+        : ExpenseForm(garage: widget.garage, vehicle: vehicle, fuel: fuel),
+      ));
+    } catch (_) {
+      if (mounted) setState(() => error = 'Não foi possível abrir o registro. Seu checklist foi mantido.');
+    } finally {
+      if (mounted) setState(() => picking = false);
+    }
+  }
+
   Future<void> pickFile() async {
     if (picking || saving || attachments.length >= 5) return;
     setState(() { picking = true; error = null; });
@@ -249,6 +555,7 @@ class _RecordFormState extends State<RecordForm> {
     if (trip && checks.isEmpty) { setState(() => error = 'Inclua pelo menos um item.'); return; }
     setState(() { saving = true; error = null; });
     try {
+      await draftQueue;
       await widget.garage.saveRecord(VehicleRecord(
         id: id, vehicleId: widget.personal ? null : widget.vehicle?.id,
         kind: widget.kind, title: title.text.trim(), day: day, notes: notes.text.trim(),
@@ -260,6 +567,10 @@ class _RecordFormState extends State<RecordForm> {
         attachments: attachments, checks: checks,
         revision: (widget.item?.revision ?? -1) + 1,
       ), expectedRevision: widget.item?.revision);
+      final store = draftStore;
+      if (store != null) {
+        try { await store.deleteTripDraft(widget.vehicle!.id); } catch (_) { /* Saved ID prevents duplicate restore. */ }
+      }
       if (!mounted) return;
       setState(() => saving = false);
       Navigator.of(context).pop();
@@ -267,11 +578,20 @@ class _RecordFormState extends State<RecordForm> {
       if (mounted) setState(() { saving = false; error = 'Não foi possível salvar. Seus dados foram mantidos.'; });
     }
   }
-  @override Widget build(BuildContext context) => PopScope(canPop: !saving && !picking, child: Scaffold(
+  @override Widget build(BuildContext context) => draftLoading ? const Scaffold(body: Center(child: CircularProgressIndicator())) : PopScope(canPop: !saving && !picking, child: Scaffold(
     appBar: AppBar(title: Text(widget.item == null ? 'Novo registro' : 'Editar registro')),
     body: SafeArea(child: Form(key: form, child: ListView(padding: const EdgeInsets.all(16), children: [
       Text(widget.personal ? 'CNH pessoal' : widget.vehicle?.name ?? '', style: Theme.of(context).textTheme.titleMedium),
       const SizedBox(height: 12),
+      if (draftStore != null) ...[
+        if (draftFailed) const Text('Não foi possível acessar ou salvar o rascunho. Seus dados em memória foram mantidos.'),
+        if (!draftReady) OutlinedButton(onPressed: saving ? null : () {
+          setState(() => draftLoading = true);
+          unawaited(restoreDraft());
+        }, child: const Text('Tentar recuperar rascunho')),
+        OutlinedButton(onPressed: saving || picking ? null : discardDraft, child: const Text('Descartar rascunho')),
+        const SizedBox(height: 8),
+      ],
       if (document && !widget.personal) ...[
         DropdownButtonFormField<String>(initialValue: docKind, isExpanded: true,
           decoration: const InputDecoration(labelText: 'Tipo de documento', border: OutlineInputBorder()),
@@ -287,6 +607,15 @@ class _RecordFormState extends State<RecordForm> {
               });
             }
           }),
+        const SizedBox(height: 12),
+      ],
+      if (trip && widget.item == null && !widget.emergency && widget.vehicle != null) ...[
+        OutlinedButton.icon(
+          onPressed: saving || picking ? null : pasteTravelPlan,
+          icon: const Icon(Icons.content_paste),
+          label: const Text('Importar do Miau Viagens'),
+        ),
+        if (travelError != null) Text(travelError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
         const SizedBox(height: 12),
       ],
       field(title, document ? 'Nome do documento' : trip ? 'Nome da viagem' : issue ? 'Problema observado' : 'Serviço realizado', 120, required: true),
@@ -344,21 +673,25 @@ class _RecordFormState extends State<RecordForm> {
       ],
       if (trip) ...[
         Text('Checklist da viagem', style: Theme.of(context).textTheme.titleMedium),
-        const Text('Marque cada item conforme a conferência. Verifique o arrefecimento apenas com motor frio.'),
+        const Text('Marque cada item conforme a conferência. Verifique o arrefecimento apenas com motor frio. O checklist não conclui cuidados da garagem.'),
+        if (widget.item == null && !widget.emergency) const Text('Modelo inicial de até 40 itens. Confira também os demais cuidados e revisões da garagem.'),
+        Text('${checks.where((item) => item.state == "pending").length} pendentes · ${checks.where((item) => item.state == "problem").length} com problema · ${checks.where((item) => item.state == "ok" || item.state == "na").length} concluídos'),
+        if (checks.isEmpty) const Text('Nenhum item. Adicione uma conferência personalizada.'),
         const SizedBox(height: 8),
         for (var i = 0; i < checks.length; i++)
           Padding(key: ValueKey(checks[i].id), padding: const EdgeInsets.only(bottom: 12), child: Column(
             crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Expanded(child: Text(checks[i].label)),
-                IconButton(tooltip: 'Remover item', onPressed: saving ? null : () => setState(() => checks.removeAt(i)),
+                IconButton(tooltip: 'Editar item', onPressed: saving || picking ? null : () => editCheck(checks[i]), icon: const Icon(Icons.edit_outlined)),
+                IconButton(tooltip: 'Remover item', onPressed: saving ? null : () { setState(() => checks.removeAt(i)); queueDraft(); },
                   icon: const Icon(Icons.close)),
               ]),
               DropdownButtonFormField<String>(key: ValueKey('check-${checks[i].id}-${checks[i].state}'),
-                initialValue: checks[i].state, isExpanded: true,
+                initialValue: checks[i].state, isExpanded: true, itemHeight: null,
                 decoration: const InputDecoration(labelText: 'Situação', border: OutlineInputBorder()),
                 items: [for (final e in checklistStates.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
-                onChanged: saving ? null : (v) { if (v != null) setState(() => checks[i] = checks[i].withState(v)); }),
+                onChanged: saving ? null : (v) { if (v != null) { setState(() => checks[i] = checks[i].withState(v)); queueDraft(); } }),
             ])),
         if (checks.length < 40) ...[
           field(customCheck, 'Adicionar item personalizado', 120),
@@ -366,8 +699,25 @@ class _RecordFormState extends State<RecordForm> {
             final value = customCheck.text.trim();
             if (value.isEmpty) return;
             setState(() { checks.add(TripCheck(id: const Uuid().v4(), label: value)); customCheck.clear(); });
+            queueDraft();
           }, child: const Text('Adicionar item')),
         ],
+        const SizedBox(height: 12),
+      ],
+      if (trip && !widget.emergency && widget.vehicle != null) ...[
+        Text('Registros da viagem', style: Theme.of(context).textTheme.titleMedium),
+        OutlinedButton(onPressed: saving || picking ? null : () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => TripFuelPage(garage: widget.garage, vehicle: widget.vehicle!))), child: const Text('Estimar combustível do percurso')),
+        const SizedBox(height: 8),
+        const Text('Informe os valores no Carro. Estes registros são independentes do checklist; salvar cada um atualiza o histórico do veículo.'),
+        const SizedBox(height: 8),
+        OutlinedButton(onPressed: saving || picking ? null : () => openTripEntry(mileage: true),
+          child: const Text('Atualizar quilometragem')),
+        const SizedBox(height: 8),
+        OutlinedButton(onPressed: saving || picking ? null : () => openTripEntry(fuel: true),
+          child: const Text('Registrar abastecimento')),
+        const SizedBox(height: 8),
+        OutlinedButton(onPressed: saving || picking ? null : () => openTripEntry(),
+          child: const Text('Registrar pedágio ou despesa')),
         const SizedBox(height: 12),
       ],
       field(notes, issue ? 'Sintomas e observações' : 'Observações (opcional)', 2000, lines: 4),
