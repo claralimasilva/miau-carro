@@ -291,7 +291,7 @@ class _RecordFormState extends State<RecordForm> {
   late List<RecordAttachment> attachments;
   late List<TripCheck> checks;
   bool saving = false, picking = false;
-  String? error;
+  String? error, travelError;
   bool get document => widget.kind == 'document';
   bool get trip => widget.kind == 'trip';
   bool get repair => widget.kind == 'repair';
@@ -339,12 +339,12 @@ class _RecordFormState extends State<RecordForm> {
     final snapshot = widget.garage.snapshot;
     final previousTitle = title.text;
     final previousDay = day;
-    setState(() { picking = true; error = null; });
+    setState(() { picking = true; travelError = null; });
     try {
       final data = await Clipboard.getData(Clipboard.kTextPlain);
       if (!mounted) return;
       if (ModalRoute.of(context)?.isCurrent != true || !identical(widget.garage.snapshot, snapshot) || widget.garage.loadFailed || widget.garage.busy) {
-        setState(() => error = 'A garagem mudou. Cole novamente se desejar.');
+        setState(() => travelError = 'A garagem mudou. Cole novamente se desejar.');
         return;
       }
       final handoff = TravelHandoff.decode(
@@ -354,7 +354,7 @@ class _RecordFormState extends State<RecordForm> {
       final approved = await confirmTravelImport(context, handoff, widget.vehicle!);
       if (!mounted || approved != true) return;
       if (ModalRoute.of(context)?.isCurrent != true || !identical(widget.garage.snapshot, snapshot) || widget.garage.loadFailed || widget.garage.busy || title.text != previousTitle || day != previousDay) {
-        setState(() => error = 'O formulário mudou. Cole novamente se desejar.');
+        setState(() => travelError = 'O formulário mudou. Cole novamente se desejar.');
         return;
       }
       setState(() {
@@ -363,7 +363,7 @@ class _RecordFormState extends State<RecordForm> {
         dueChosen = true;
       });
     } catch (_) {
-      if (mounted) setState(() => error = 'Não há dados compatíveis do Miau Viagens na área de transferência.');
+      if (mounted) setState(() => travelError = 'Não há dados compatíveis do Miau Viagens na área de transferência.');
     } finally {
       if (mounted) setState(() => picking = false);
     }
@@ -394,9 +394,11 @@ class _RecordFormState extends State<RecordForm> {
     );
     if (!mounted || updated == null) return;
     final index = checks.indexWhere((item) => item.id == check.id);
-    if (index >= 0) setState(() => checks[index] = TripCheck(
-      id: check.id, label: updated, state: checks[index].state,
-    ));
+    if (index >= 0) {
+      setState(() => checks[index] = TripCheck(
+        id: check.id, label: updated, state: checks[index].state,
+      ));
+    }
   }
 
   Future<void> openTripEntry({bool mileage = false, bool fuel = false}) async {
@@ -416,6 +418,8 @@ class _RecordFormState extends State<RecordForm> {
         ? MileageForm(garage: widget.garage, vehicle: vehicle)
         : ExpenseForm(garage: widget.garage, vehicle: vehicle, fuel: fuel),
       ));
+    } catch (_) {
+      if (mounted) setState(() => error = 'Não foi possível abrir o registro. Seu checklist foi mantido.');
     } finally {
       if (mounted) setState(() => picking = false);
     }
@@ -493,6 +497,7 @@ class _RecordFormState extends State<RecordForm> {
           icon: const Icon(Icons.content_paste),
           label: const Text('Importar do Miau Viagens'),
         ),
+        if (travelError != null) Text(travelError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
         const SizedBox(height: 12),
       ],
       field(title, document ? 'Nome do documento' : trip ? 'Nome da viagem' : issue ? 'Problema observado' : 'Serviço realizado', 120, required: true),
