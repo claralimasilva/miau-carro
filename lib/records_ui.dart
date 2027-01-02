@@ -7,6 +7,7 @@ import 'expenses.dart';
 import 'expenses_ui.dart' show money, displayDay;
 import 'garage.dart';
 import 'records.dart';
+import 'miau_travel_handoff.dart';
 
 class RecordFilesBridge {
   static const _channel = MethodChannel('br.com.miau.carro/record_files');
@@ -223,6 +224,52 @@ class _RecordFormState extends State<RecordForm> {
       firstDate: DateTime(1900), lastDate: last);
     if (mounted && value != null) setState(() { day = civilDay(value); dueChosen = true; });
   }
+  /// Explicit local import only; does not create or alter a record until the
+  /// existing editor's Save operation succeeds.
+  Future<void> pasteTravelPlan() async {
+    if (!trip || widget.item != null || widget.emergency ||
+        widget.vehicle == null || saving || picking) return;
+    final previousTitle = title.text;
+    final previousDay = day;
+    setState(() { picking = true; error = null; });
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      if (!mounted) return;
+      final handoff = TravelHandoff.decode(
+        data?.text ?? '', TravelHandoffAction.carro);
+      final importedTitle = handoff.fields['title']!;
+      final importedDay = handoff.fields['start']!;
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          scrollable: true,
+          title: const Text('Conferir viagem do Miau Viagens'),
+          content: Text('Nome: $importedTitle\nData: ${displayDay(importedDay)}\n'
+            'Veículo: ${widget.vehicle!.name}\n\nPreenche somente nome e data '
+            'deste novo checklist. Revise os itens e salve para criar o registro. '
+            'O texto copiado não comprova sua origem.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Preencher checklist')),
+          ],
+        ),
+      );
+      if (!mounted || approved != true) return;
+      if (title.text != previousTitle || day != previousDay) {
+        setState(() => error = 'O formulário mudou. Cole novamente se desejar.');
+        return;
+      }
+      setState(() {
+        title.text = importedTitle;
+        day = importedDay;
+        dueChosen = true;
+      });
+    } catch (_) {
+      if (mounted) setState(() => error = 'Não há dados compatíveis do Miau Viagens na área de transferência.');
+    } finally {
+      if (mounted) setState(() => picking = false);
+    }
+  }
   Future<void> pickFile() async {
     if (picking || saving || attachments.length >= 5) return;
     setState(() { picking = true; error = null; });
@@ -287,6 +334,14 @@ class _RecordFormState extends State<RecordForm> {
               });
             }
           }),
+        const SizedBox(height: 12),
+      ],
+      if (trip && widget.item == null && !widget.emergency && widget.vehicle != null) ...[
+        OutlinedButton.icon(
+          onPressed: saving || picking ? null : pasteTravelPlan,
+          icon: const Icon(Icons.content_paste),
+          label: const Text('Colar do Miau Viagens'),
+        ),
         const SizedBox(height: 12),
       ],
       field(title, document ? 'Nome do documento' : trip ? 'Nome da viagem' : issue ? 'Problema observado' : 'Serviço realizado', 120, required: true),
