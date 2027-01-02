@@ -64,10 +64,13 @@ void main() {
     await tester.tap(save);
     await tester.pumpAndSettle();
     expect((await storage.read()).records, isEmpty);
-    expect(find.text('Passeio sintético'), findsOneWidget);
     expect(find.text('Não foi possível salvar. Seus dados foram mantidos.'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Passeio sintético'), -200, scrollable: scroll);
+    await tester.pumpAndSettle();
+    expect(find.text('Passeio sintético'), findsOneWidget);
     storage.failWrite = false;
-    await tester.ensureVisible(save);
+    await tester.scrollUntilVisible(save, 200, scrollable: scroll);
+    await tester.pumpAndSettle();
     await tester.tap(save);
     await tester.pumpAndSettle();
     final saved = (await storage.read()).records.single;
