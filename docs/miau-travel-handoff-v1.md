@@ -35,8 +35,11 @@ de transferência nem nome de pacote inventado.
 Área de transferência local: o remetente escolhe dados, abre prévia com
 valores exatos, recebe aviso de visibilidade para outros apps e confirma
 Copiar. O receptor é aberto manualmente. Candidatos separados no Carro e Duo
-adicionam **Colar do Miau Viagens** apenas em novos formulários, validam
-esquema/alvo e exibem nova confirmação. Não leem clipboard ao entrar, iniciar
+adicionam importação explícita apenas para novos registros, validam
+esquema/alvo e exibem nova confirmação. No Carro, **Importar do Miau Viagens**
+aparece em Viagens, permite escolher o veículo e colar após ação explícita,
+com prévia de nome, data e veículo. O editor também permite importar/reimportar
+sem modificar os itens ou observações já editados. Não leem clipboard ao entrar, iniciar
 ou retomar; não gravam até o Salvar normal, nem autoenviam dados. O conteúdo
 é entrada não confiável, sem confiança em identidade do chamador; a
 confirmação humana é indispensável. Repetir a colagem não cria duplicatas,
@@ -82,3 +85,27 @@ colar, confirmar prévia, conferir formulário, salvar, testar texto inválido,
 texto grande, 320 dp/fonte 2× e tema claro/escuro; no Duo testar cofre bloqueado e
 categoria Planos autorizada/desautorizada. Não publicar os receptores
 sem revisão em seus respectivos PRs.
+
+## Fluxo de planejamento do Carro
+
+- O checklist novo utiliza o modelo de carro ou moto, acrescenta conferência
+  de revisões e painel e copia títulos de cuidados ativos do veículo escolhido
+  (prioridade para revisões, até o limite de 40 itens do modelo existente).
+  Todos começam pendentes: histórico de manutenção não comprova conferência
+  para a viagem. Nenhuma conclusão ou mudança de agendamento é automática.
+- É possível editar descrições, remover/adicionar itens e mudar seus estados.
+  O resumo separa pendentes, problemas e conferidos/não aplicáveis.
+- Atalhos abrem os formulários existentes de quilometragem, abastecimento e
+  gastos (incluindo a categoria Pedágio). Cada formulário salva somente por
+  ação própria. O checklist permanece aberto e não gera ou vincula despesas
+  automaticamente. O envelope não carrega distâncias nem valores.
+- A importação rejeita respostas se a garagem ou a rota de navegação mudou
+  durante a colagem/prévia. O rascunho em memória sobrevive aos formulários
+  auxiliares e a falhas de gravação; não há recuperação após encerramento
+  forçado do processo. Repetir a colagem não cria novo registro; salvar dois
+  checklists intencionalmente continua permitido (v1 não tem ID da viagem).
+- Testes de widget foram acrescentados para cancelamento da seleção e prévia,
+  entrada inválida, repetição, mudança de contexto, falha de escrita,
+  preservação de dados e 320 dp/fonte 2× nos temas claro e escuro. A execução
+  depende do CI Flutter; QA em aparelho real e passagem entre APKs permanecem
+  pendentes. Sem alteração do codec, manifesto, assinatura ou distribuição.
