@@ -228,7 +228,9 @@ class _RecordFormState extends State<RecordForm> {
   /// existing editor's Save operation succeeds.
   Future<void> pasteTravelPlan() async {
     if (!trip || widget.item != null || widget.emergency ||
-        widget.vehicle == null || saving || picking) return;
+        widget.vehicle == null || saving || picking) {
+      return;
+    }
     final previousTitle = title.text;
     final previousDay = day;
     setState(() { picking = true; error = null; });
