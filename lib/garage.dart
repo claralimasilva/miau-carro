@@ -111,7 +111,13 @@ abstract interface class GarageStorage {
 }
 
 /// A single SQLite transaction commits the vehicle list and its active ID.
-class SqliteGarageStorage implements GarageStorage {
+abstract interface class TripDraftStorage {
+  Future<String?> readTripDraft(String vehicleId);
+  Future<void> writeTripDraft(String vehicleId, String payload);
+  Future<void> deleteTripDraft(String vehicleId);
+}
+
+class SqliteGarageStorage implements GarageStorage, TripDraftStorage {
   Future<Database>? _opening;
   Future<Database> _db() async {
     try {
@@ -122,10 +128,29 @@ class SqliteGarageStorage implements GarageStorage {
     }
   }
   Future<Database> _open() async => openDatabase(
-    p.join(await getDatabasesPath(), 'miau_carro.db'), version: 1,
+    p.join(await getDatabasesPath(), 'miau_carro.db'), version: 2,
     onCreate: (db, version) async {
       await db.execute('CREATE TABLE garage (id INTEGER PRIMARY KEY CHECK(id = 1), payload TEXT NOT NULL)');
+      await db.execute('CREATE TABLE trip_drafts (vehicle_id TEXT PRIMARY KEY, payload TEXT NOT NULL)');
+    },
+    onUpgrade: (db, oldVersion, newVersion) async {
+      if (oldVersion < 2) {
+        await db.execute('CREATE TABLE IF NOT EXISTS trip_drafts (vehicle_id TEXT PRIMARY KEY, payload TEXT NOT NULL)');
+      }
     });
+  @override
+  Future<String?> readTripDraft(String vehicleId) async {
+    final rows = await (await _db()).query('trip_drafts', where: 'vehicle_id = ?', whereArgs: [vehicleId]);
+    return rows.isEmpty ? null : rows.single['payload'] as String;
+  }
+  @override
+  Future<void> writeTripDraft(String vehicleId, String payload) async {
+    await (await _db()).insert('trip_drafts', {'vehicle_id': vehicleId, 'payload': payload}, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+  @override
+  Future<void> deleteTripDraft(String vehicleId) async {
+    await (await _db()).delete('trip_drafts', where: 'vehicle_id = ?', whereArgs: [vehicleId]);
+  }
   @override
   Future<GarageSnapshot> read() async {
     final db = await _db();
