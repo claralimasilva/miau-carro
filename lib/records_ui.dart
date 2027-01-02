@@ -1,4 +1,7 @@
+import 'dart:convert';
+import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'trip_fuel_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
@@ -58,7 +61,7 @@ Future<bool?> confirmTravelImport(BuildContext context, TravelHandoff handoff, V
           'Nome: ${handoff.fields['title']}\n'
           'Data: ${displayDay(handoff.fields['start']!)}\n'
           'Veículo: ${vehicle.name}\n\n'
-          'Apenas nome e data serão preenchidos. Confira os itens antes de salvar. '
+          'Nome e data substituirão esses campos de um eventual rascunho, mantendo os itens e observações. Confira antes de salvar. '
           'O texto copiado não comprova sua origem.',
         ),
         actions: [
@@ -212,6 +215,7 @@ class _RecordsPageState extends State<RecordsPage> {
               'document' => 'Documento do veículo', 'issue' => 'Registrar problema',
               'repair' => 'Registrar reparo', _ => 'Nova viagem',
             })),
+          if (kind == 'trip' && selected != null) OutlinedButton.icon(onPressed: opening || g.busy ? null : () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => TripFuelPage(garage: g, vehicle: selected))), icon: const Icon(Icons.local_gas_station_outlined), label: const Text('Estimar combustível')),
           if (kind == 'trip') OutlinedButton.icon(
             onPressed: opening || g.busy || g.loadFailed || (snapshot?.vehicles.isEmpty ?? true) ? null : importTrip,
             icon: const Icon(Icons.content_paste),
@@ -284,7 +288,14 @@ class _RecordFormState extends State<RecordForm> {
   final form = GlobalKey<FormState>();
   late final TextEditingController title, notes, workshop, parts, km, cost;
   final customCheck = TextEditingController();
-  late final String id;
+  late String id;
+  bool draftLoading = false, draftFailed = false, draftReady = false;
+  Future<void> draftQueue = Future<void>.value();
+  TripDraftStorage? get draftStore {
+    final storage = widget.garage.storage;
+    return trip && !widget.emergency && widget.item == null && widget.vehicle != null && storage is TripDraftStorage
+      ? storage as TripDraftStorage : null;
+  }
   late String day, docKind, issueStatus;
   late bool renewed, dueChosen;
   late int leadDays, minute;
@@ -316,6 +327,94 @@ class _RecordFormState extends State<RecordForm> {
     minute = item?.reminderMinute ?? 480;
     attachments = [...?item?.attachments];
     checks = item != null ? [...item.checks] : trip ? (widget.emergency ? emergencyTripChecks(motorcycle: widget.vehicle?.kind == 'motorcycle') : (widget.vehicle == null ? defaultTripChecks(motorcycle: false) : tripChecksForVehicle(widget.vehicle!, widget.garage.snapshot?.careTasks ?? const <CareTask>[]))) : [];
+    if (draftStore != null) {
+      draftLoading = true;
+      unawaited(restoreDraft());
+    }
+    for (final controller in [title, notes, customCheck]) {
+      controller.addListener(queueDraft);
+    }
+  }
+  Future<void> restoreDraft() async {
+    final store = draftStore;
+    if (store == null) return;
+    try {
+      final raw = await store.readTripDraft(widget.vehicle!.id);
+      if (!mounted) return;
+      if (raw != null) {
+        final data = jsonDecode(raw) as Map<String, dynamic>;
+        if (data['version'] != 1 || data['vehicle'] != widget.vehicle!.id) {
+          throw const FormatException('Rascunho incompatível');
+        }
+        final storedId = data['id'] as String;
+        if (!(widget.garage.snapshot?.records.any((record) => record.id == storedId) ?? false)) {
+          final restoredChecks = (data['checks'] as List).map((value) => TripCheck.fromJson(value as Map<String, dynamic>)).toList();
+          final restoredDay = data['day'] as String;
+          parseCivilDay(restoredDay);
+          final restoredTitle = data['title'] as String;
+          final restoredNotes = data['notes'] as String;
+          final restoredCustom = data['custom'] as String;
+          if (storedId.isEmpty || restoredChecks.length > 40 || restoredChecks.map((item) => item.id).toSet().length != restoredChecks.length ||
+              restoredTitle.length > 120 || restoredNotes.length > 2000 || restoredCustom.length > 120) {
+            throw const FormatException('Rascunho inválido');
+          }
+          id = storedId;
+          checks = restoredChecks;
+          title.text = widget.importedTravel?.fields['title'] ?? restoredTitle;
+          day = widget.importedTravel?.fields['start'] ?? restoredDay;
+          notes.text = restoredNotes;
+          customCheck.text = restoredCustom;
+        } else {
+          await store.deleteTripDraft(widget.vehicle!.id);
+        }
+      }
+      if (!mounted) return;
+      setState(() { draftReady = true; draftLoading = false; draftFailed = false; });
+      if (widget.importedTravel != null) queueDraft();
+    } catch (_) {
+      if (mounted) setState(() { draftLoading = false; draftFailed = true; });
+    }
+  }
+  void queueDraft() {
+    final store = draftStore;
+    if (!draftReady || store == null || saving) return;
+    final vehicleId = widget.vehicle!.id;
+    final payload = jsonEncode({
+      'version': 1, 'vehicle': vehicleId, 'id': id, 'title': title.text,
+      'day': day, 'notes': notes.text, 'custom': customCheck.text,
+      'checks': checks.map((item) => item.toJson()).toList(),
+    });
+    draftQueue = draftQueue.then((_) async {
+      try {
+        await store.writeTripDraft(vehicleId, payload);
+        if (mounted && draftFailed) setState(() => draftFailed = false);
+      } catch (_) {
+        if (mounted) setState(() => draftFailed = true);
+      }
+    });
+  }
+  Future<void> discardDraft() async {
+    final store = draftStore;
+    if (store == null || saving || picking) return;
+    final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Descartar rascunho?'),
+      content: const Text('Somente as alterações não salvas deste checklist serão descartadas.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Descartar')),
+      ],
+    ));
+    if (!mounted || confirmed != true) return;
+    setState(() => saving = true);
+    try {
+      await draftQueue;
+      await store.deleteTripDraft(widget.vehicle!.id);
+      if (!mounted) return;
+      setState(() { draftReady = false; saving = false; });
+      Navigator.of(context).pop();
+    } catch (_) {
+      if (mounted) setState(() { saving = false; draftFailed = true; });
+    }
   }
   @override void dispose() {
     for (final c in [title, notes, workshop, parts, km, cost, customCheck]) { c.dispose(); }
@@ -327,7 +426,10 @@ class _RecordFormState extends State<RecordForm> {
     final last = document || trip ? DateTime(2200,12,31) : DateTime(now.year, now.month, now.day);
     final value = await showDatePicker(context: context, initialDate: DateTime(d.year,d.month,d.day),
       firstDate: DateTime(1900), lastDate: last);
-    if (mounted && value != null) setState(() { day = civilDay(value); dueChosen = true; });
+    if (mounted && value != null) {
+      setState(() { day = civilDay(value); dueChosen = true; });
+      queueDraft();
+    }
   }
   /// Explicit local import only; does not create or alter a record until the
   /// existing editor's Save operation succeeds.
@@ -362,6 +464,7 @@ class _RecordFormState extends State<RecordForm> {
         day = importedDay;
         dueChosen = true;
       });
+      queueDraft();
     } catch (_) {
       if (mounted) setState(() => travelError = 'Não há dados compatíveis do Miau Viagens na área de transferência.');
     } finally {
@@ -398,6 +501,7 @@ class _RecordFormState extends State<RecordForm> {
       setState(() => checks[index] = TripCheck(
         id: check.id, label: updated, state: checks[index].state,
       ));
+      queueDraft();
     }
   }
 
@@ -451,6 +555,7 @@ class _RecordFormState extends State<RecordForm> {
     if (trip && checks.isEmpty) { setState(() => error = 'Inclua pelo menos um item.'); return; }
     setState(() { saving = true; error = null; });
     try {
+      await draftQueue;
       await widget.garage.saveRecord(VehicleRecord(
         id: id, vehicleId: widget.personal ? null : widget.vehicle?.id,
         kind: widget.kind, title: title.text.trim(), day: day, notes: notes.text.trim(),
@@ -462,6 +567,10 @@ class _RecordFormState extends State<RecordForm> {
         attachments: attachments, checks: checks,
         revision: (widget.item?.revision ?? -1) + 1,
       ), expectedRevision: widget.item?.revision);
+      final store = draftStore;
+      if (store != null) {
+        try { await store.deleteTripDraft(widget.vehicle!.id); } catch (_) { /* Saved ID prevents duplicate restore. */ }
+      }
       if (!mounted) return;
       setState(() => saving = false);
       Navigator.of(context).pop();
@@ -469,11 +578,20 @@ class _RecordFormState extends State<RecordForm> {
       if (mounted) setState(() { saving = false; error = 'Não foi possível salvar. Seus dados foram mantidos.'; });
     }
   }
-  @override Widget build(BuildContext context) => PopScope(canPop: !saving && !picking, child: Scaffold(
+  @override Widget build(BuildContext context) => draftLoading ? const Scaffold(body: Center(child: CircularProgressIndicator())) : PopScope(canPop: !saving && !picking, child: Scaffold(
     appBar: AppBar(title: Text(widget.item == null ? 'Novo registro' : 'Editar registro')),
     body: SafeArea(child: Form(key: form, child: ListView(padding: const EdgeInsets.all(16), children: [
       Text(widget.personal ? 'CNH pessoal' : widget.vehicle?.name ?? '', style: Theme.of(context).textTheme.titleMedium),
       const SizedBox(height: 12),
+      if (draftStore != null) ...[
+        if (draftFailed) const Text('Não foi possível acessar ou salvar o rascunho. Seus dados em memória foram mantidos.'),
+        if (!draftReady) OutlinedButton(onPressed: saving ? null : () {
+          setState(() => draftLoading = true);
+          unawaited(restoreDraft());
+        }, child: const Text('Tentar recuperar rascunho')),
+        OutlinedButton(onPressed: saving || picking ? null : discardDraft, child: const Text('Descartar rascunho')),
+        const SizedBox(height: 8),
+      ],
       if (document && !widget.personal) ...[
         DropdownButtonFormField<String>(initialValue: docKind, isExpanded: true,
           decoration: const InputDecoration(labelText: 'Tipo de documento', border: OutlineInputBorder()),
@@ -566,14 +684,14 @@ class _RecordFormState extends State<RecordForm> {
               Row(children: [
                 Expanded(child: Text(checks[i].label)),
                 IconButton(tooltip: 'Editar item', onPressed: saving || picking ? null : () => editCheck(checks[i]), icon: const Icon(Icons.edit_outlined)),
-                IconButton(tooltip: 'Remover item', onPressed: saving ? null : () => setState(() => checks.removeAt(i)),
+                IconButton(tooltip: 'Remover item', onPressed: saving ? null : () { setState(() => checks.removeAt(i)); queueDraft(); },
                   icon: const Icon(Icons.close)),
               ]),
               DropdownButtonFormField<String>(key: ValueKey('check-${checks[i].id}-${checks[i].state}'),
                 initialValue: checks[i].state, isExpanded: true, itemHeight: null,
                 decoration: const InputDecoration(labelText: 'Situação', border: OutlineInputBorder()),
                 items: [for (final e in checklistStates.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
-                onChanged: saving ? null : (v) { if (v != null) setState(() => checks[i] = checks[i].withState(v)); }),
+                onChanged: saving ? null : (v) { if (v != null) { setState(() => checks[i] = checks[i].withState(v)); queueDraft(); } }),
             ])),
         if (checks.length < 40) ...[
           field(customCheck, 'Adicionar item personalizado', 120),
@@ -581,12 +699,15 @@ class _RecordFormState extends State<RecordForm> {
             final value = customCheck.text.trim();
             if (value.isEmpty) return;
             setState(() { checks.add(TripCheck(id: const Uuid().v4(), label: value)); customCheck.clear(); });
+            queueDraft();
           }, child: const Text('Adicionar item')),
         ],
         const SizedBox(height: 12),
       ],
       if (trip && !widget.emergency && widget.vehicle != null) ...[
         Text('Registros da viagem', style: Theme.of(context).textTheme.titleMedium),
+        OutlinedButton(onPressed: saving || picking ? null : () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => TripFuelPage(garage: widget.garage, vehicle: widget.vehicle!))), child: const Text('Estimar combustível do percurso')),
+        const SizedBox(height: 8),
         const Text('Informe os valores no Carro. Estes registros são independentes do checklist; salvar cada um atualiza o histórico do veículo.'),
         const SizedBox(height: 8),
         OutlinedButton(onPressed: saving || picking ? null : () => openTripEntry(mileage: true),
